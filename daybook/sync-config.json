@@ -1,0 +1,7 @@
+{
+  "syncApis": [
+    "https://prepaid-cold-investigate-scotia.trycloudflare.com",
+    "https://studio-outsourcing-venture-advised.trycloudflare.com"
+  ],
+  "note": "Daybook loads this file to find live cloud backup endpoints."
+}

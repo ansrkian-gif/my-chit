@@ -13,9 +13,13 @@
   const CLOUD_BRANCH = "daybook-data";
   const CLOUD_BASE =
     `https://raw.githubusercontent.com/ansrkian-gif/my-chit/${CLOUD_BRANCH}/daybook/cloud`;
-  // Optional live API; GitHub cloud files are the durable source of truth.
-  const SYNC_API = "https://studio-outsourcing-venture-advised.trycloudflare.com";
+  // Live sync endpoints are also listed in sync-config.json so they can be
+  // updated without waiting on a full app.js cache refresh.
+  const DEFAULT_SYNC_APIS = [
+    "https://studio-outsourcing-venture-advised.trycloudflare.com",
+  ];
   const REPO_API = "https://api.github.com/repos/ansrkian-gif/my-chit";
+  let syncApis = DEFAULT_SYNC_APIS.slice();
 
   const SHARED_CATEGORIES = [
     "Food",
@@ -157,6 +161,7 @@
     ghTokenInput: document.getElementById("ghTokenInput"),
     syncBanner: document.getElementById("syncBanner"),
     bannerCopyBtn: document.getElementById("bannerCopyBtn"),
+    syncStatus: document.getElementById("syncStatus"),
     toast: document.getElementById("toast"),
   };
 
@@ -588,13 +593,13 @@
     const link = await updateAddressBar();
     try {
       await navigator.clipboard.writeText(link);
-      showToast("Link copied — open it on any device");
+      showToast("Backup link copied — keep it in WhatsApp");
     } catch {
       if (els.syncLinkInput) {
         els.syncLinkInput.focus();
         els.syncLinkInput.select();
       }
-      showToast("Copy the link from the box");
+      showToast("Copy the backup link from the box");
     }
   }
 
@@ -656,8 +661,29 @@
     }, 350);
   }
 
+  function setSyncStatus(text) {
+    if (els.syncStatus) els.syncStatus.textContent = text;
+  }
+
+  async function loadSyncConfig() {
+    try {
+      const response = await fetch(`./sync-config.json?ts=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const config = await response.json();
+      const list = Array.isArray(config?.syncApis)
+        ? config.syncApis.filter((u) => typeof u === "string" && u.startsWith("http"))
+        : [];
+      if (list.length) syncApis = list;
+    } catch {
+      // keep defaults
+    }
+  }
+
   async function mirrorToGithub() {
     let payload = exportPayload();
+    setSyncStatus("Cloud backup: saving…");
     try {
       // Merge with the latest cloud copy first so a partial device never
       // wipes history that still only exists remotely.
@@ -691,22 +717,25 @@
       // ignore quota errors
     }
 
-    // Prefer sync API (writes durable GitHub cloud files).
-    try {
-      const response = await fetch(`${SYNC_API}/books/${payload.bookId}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "Bypass-Tunnel-Reminder": "true",
-        },
-        body: JSON.stringify(payload),
-      });
-      if (response.ok) {
-        state.cloudSyncedAt = Date.now();
-        return true;
+    // Write to every known sync API (first success is enough for status).
+    for (const api of syncApis) {
+      try {
+        const response = await fetch(`${api}/books/${payload.bookId}`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "Bypass-Tunnel-Reminder": "true",
+          },
+          body: JSON.stringify(payload),
+        });
+        if (response.ok) {
+          state.cloudSyncedAt = Date.now();
+          setSyncStatus("Cloud backup: saved");
+          return true;
+        }
+      } catch {
+        // try next endpoint
       }
-    } catch {
-      // fall through
     }
 
     // Fallback: write daybook/cloud/{id}.json on daybook-data via Contents API.
@@ -749,6 +778,7 @@
       });
       if (response.ok) {
         state.cloudSyncedAt = Date.now();
+        setSyncStatus("Cloud backup: saved");
         // Also notify Actions path for redundancy (writes same branch).
         fetch(`${REPO_API}/dispatches`, {
           method: "POST",
@@ -765,21 +795,26 @@
         return true;
       }
     } catch {
-      return false;
+      // fall through
     }
+    setSyncStatus(
+      "Cloud backup: offline — your backup link still holds the latest save"
+    );
     return false;
   }
 
   async function loadFromGithub(bookId) {
     if (!bookId) return null;
-    try {
-      const live = await fetch(`${SYNC_API}/books/${bookId}`, {
-        headers: { "Bypass-Tunnel-Reminder": "true" },
-        cache: "no-store",
-      });
-      if (live.ok) return normalizeState(await live.json());
-    } catch {
-      // fall through to raw GitHub
+    for (const api of syncApis) {
+      try {
+        const live = await fetch(`${api}/books/${bookId}`, {
+          headers: { "Bypass-Tunnel-Reminder": "true" },
+          cache: "no-store",
+        });
+        if (live.ok) return normalizeState(await live.json(), activeDash);
+      } catch {
+        // try next
+      }
     }
     const urls = [
       `${CLOUD_BASE}/${bookId}.json?ts=${Date.now()}`,
@@ -792,7 +827,7 @@
       try {
         const response = await fetch(url, { cache: "no-store" });
         if (!response.ok) continue;
-        best = pickNewer(best, normalizeState(await response.json()));
+        best = pickNewer(best, normalizeState(await response.json(), activeDash));
       } catch {
         // try next
       }
@@ -1501,7 +1536,7 @@
     viewDate = payload.date || viewDate;
     await saveState();
     renderAll();
-    showToast("Expense saved · link updated");
+    showToast("Expense saved · backup link updated");
     if (payload.date === toISODate()) fillSummary();
   }
 
@@ -1690,6 +1725,7 @@
     if (els.viewDateInput) els.viewDateInput.value = viewDate;
 
     migrateLegacyLedger();
+    await loadSyncConfig();
 
     const params = new URLSearchParams(location.search);
     const bookFromUrl = params.get("book") || "";
@@ -1743,6 +1779,8 @@
       maybeShowDailyPopup();
       if (state.expenses.length) {
         showToast(`${dashConfig().label} Daybook is ready`);
+      } else {
+        showToast("Ready for December — save, then copy your backup link");
       }
     }
   }

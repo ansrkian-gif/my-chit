@@ -563,6 +563,12 @@ body.modal-open .toast {
   bottom: calc(42vh + var(--safe-bot));
 }
 
+.sync-status {
+  margin-top: 0.55rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
 .sync-banner {
   position: sticky;
   top: calc(3.6rem + var(--safe-top));

@@ -5,3 +5,4 @@ my-chit-backup.json
 chit-overall-flow.csv
 .DS_Store
 Thumbs.db
+daybook-api/node_modules/

@@ -340,10 +340,11 @@
           <input id="nameInput" type="text" maxlength="40" placeholder="Shown on the daily popup" />
         </label>
         <div class="sync-box">
-          <p class="sync-title">Your cloud link</p>
-          <p class="sync-help">Open this link once in your browser, wait until your expenses appear, then use Add to Home Screen from that page (not from the long copied text). The shortcut must open your book id so it never starts blank.</p>
+          <p class="sync-title">Backup / WhatsApp recovery link</p>
+          <p class="sync-help">After you save expenses, copy this link and keep it in WhatsApp (Saved Messages). It carries your latest Daybook. Home Screen shortcuts should be added from the open app page; this long link is your restore key if anything is lost.</p>
           <input id="syncLinkInput" type="text" readonly />
-          <button type="button" class="ghost-btn" id="copySyncBtn">Copy my Daybook link</button>
+          <button type="button" class="ghost-btn" id="copySyncBtn">Copy backup link</button>
+          <p class="sync-status" id="syncStatus">Cloud backup: checking…</p>
         </div>
         <label class="field">
           <span>GitHub token <em>(optional, for cloud backup)</em></span>
@@ -355,8 +356,8 @@
   </div>
 
   <div class="sync-banner" id="syncBanner" hidden>
-    <p>Your data is saved on this device. Copy your personal link to open the same Daybook anywhere.</p>
-    <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy my link</button>
+    <p>Saved on this phone and backed up to your recovery link. Copy it to WhatsApp so you can restore anytime.</p>
+    <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy backup link</button>
   </div>
 
   <script src="app.js" defer></script>
