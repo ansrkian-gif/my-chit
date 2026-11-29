@@ -45,12 +45,24 @@
         } catch (e) {}
       }
       if (book) {
+        // Old mobile shortcuts often have ?book= only. Keep them on Kuwait
+        // unless the link explicitly asks for the India dashboard.
+        if (dash !== "kwd" && dash !== "inr") {
+          writeCookie("daybook_dash", "kwd");
+          try {
+            localStorage.setItem("daybook.dashboard", "kwd");
+          } catch (e) {}
+          var withDash = new URL(location.href);
+          withDash.searchParams.set("dash", "kwd");
+          location.replace(withDash.toString());
+          return;
+        }
         writeCookie("daybook_book", book);
+        writeCookie("daybook_dash", dash);
         try {
           localStorage.setItem("daybook.bookId", book);
-          if (dash === "kwd" || dash === "inr") {
-            localStorage.setItem("daybook.bookId." + dash, book);
-          }
+          localStorage.setItem("daybook.dashboard", dash);
+          localStorage.setItem("daybook.bookId." + dash, book);
         } catch (e) {}
         return;
       }

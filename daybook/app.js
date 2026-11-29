@@ -187,15 +187,38 @@
 
   function migrateLegacyLedger() {
     try {
-      if (localStorage.getItem(storageKey("kwd"))) return;
-      const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (!raw) return;
-      localStorage.setItem(storageKey("kwd"), raw);
-      const legacyBook = localStorage.getItem(LEGACY_BOOK_KEY);
-      if (legacyBook) localStorage.setItem(bookKey("kwd"), legacyBook);
-      if (localStorage.getItem(`${LEGACY_STORAGE_KEY}.initialized`)) {
-        localStorage.setItem(`${storageKey("kwd")}.initialized`, "1");
+      const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+      const kwdRaw = localStorage.getItem(storageKey("kwd"));
+      if (!legacyRaw && !kwdRaw) return;
+
+      let legacy = null;
+      let kwd = null;
+      try {
+        legacy = legacyRaw ? normalizeState(JSON.parse(legacyRaw), "kwd") : null;
+      } catch {
+        legacy = null;
       }
+      try {
+        kwd = kwdRaw ? normalizeState(JSON.parse(kwdRaw), "kwd") : null;
+      } catch {
+        kwd = null;
+      }
+
+      const best = pickNewer(kwd, legacy);
+      if (!best) return;
+
+      localStorage.setItem(storageKey("kwd"), JSON.stringify(best));
+      if (best.bookId) {
+        localStorage.setItem(bookKey("kwd"), best.bookId);
+        localStorage.setItem(LEGACY_BOOK_KEY, best.bookId);
+      } else {
+        const legacyBook = localStorage.getItem(LEGACY_BOOK_KEY);
+        if (legacyBook) localStorage.setItem(bookKey("kwd"), legacyBook);
+      }
+      localStorage.setItem(`${storageKey("kwd")}.initialized`, "1");
+      localStorage.setItem(`${LEGACY_STORAGE_KEY}.initialized`, "1");
+      // Keep legacy key as a backup of the richest Kuwait ledger.
+      localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(best));
     } catch {
       // ignore
     }
@@ -285,15 +308,27 @@
     return state.bookId;
   }
 
+  function expenseCount(s) {
+    return Array.isArray(s?.expenses) ? s.expenses.length : 0;
+  }
+
   function stateScore(s) {
     if (!s) return 0;
-    return Number(s.updatedAt || 0) * 1000 + (Array.isArray(s.expenses) ? s.expenses.length : 0);
+    return Number(s.updatedAt || 0) * 1000 + expenseCount(s);
   }
 
   function pickNewer(a, b) {
     if (!a) return b || null;
     if (!b) return a;
-    return stateScore(b) > stateScore(a) ? b : a;
+    const aCount = expenseCount(a);
+    const bCount = expenseCount(b);
+    // Never let an empty ledger replace one that still has expenses.
+    if (aCount > 0 && bCount === 0) return a;
+    if (bCount > 0 && aCount === 0) return b;
+    const aUpdated = Number(a.updatedAt || 0);
+    const bUpdated = Number(b.updatedAt || 0);
+    if (bUpdated !== aUpdated) return bUpdated > aUpdated ? b : a;
+    return bCount > aCount ? b : a;
   }
 
   function toISODate(date = new Date()) {
@@ -523,18 +558,30 @@
   function applyPayload(payload, { force = false } = {}) {
     if (!payload || typeof payload !== "object") return false;
     const incoming = normalizeState(payload, activeDash);
+    const localCount = expenseCount(state);
+    const incomingCount = expenseCount(incoming);
+
+    // Empty local should always accept a ledger that still has expenses.
+    if (!force && localCount === 0 && incomingCount > 0) {
+      state = {
+        ...incoming,
+        dashboard: activeDash,
+        currency: dashConfig().currency,
+        bookId: incoming.bookId || state.bookId || ensureBookId(),
+      };
+      persistLocal();
+      return true;
+    }
+
+    // Never replace a richer local book with an empty payload.
+    if (!force && localCount > 0 && incomingCount === 0) {
+      return false;
+    }
+
     if (!force && stateScore(incoming) < stateScore(state)) {
       return false;
     }
-    // Never replace a richer local book with an empty/newer-but-blank payload.
-    if (
-      !force &&
-      state.expenses.length > 0 &&
-      incoming.expenses.length === 0 &&
-      incoming.updatedAt >= state.updatedAt
-    ) {
-      return false;
-    }
+
     state = {
       ...incoming,
       dashboard: activeDash,
@@ -1272,8 +1319,21 @@
     const idbSnap = normalizeState(await idbGet(`snapshot:${dashId}`), dashId);
     const legacySnap =
       dashId === "kwd" ? normalizeState(await idbGet("snapshot"), dashId) : null;
+    let legacyLocal = null;
+    if (dashId === "kwd") {
+      try {
+        const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (raw) legacyLocal = normalizeState(JSON.parse(raw), "kwd");
+      } catch {
+        legacyLocal = null;
+      }
+    }
+
     let best =
-      pickNewer(pickNewer(local, idbSnap), legacySnap) || defaultState(dashId);
+      pickNewer(
+        pickNewer(pickNewer(local, idbSnap), legacySnap),
+        legacyLocal
+      ) || defaultState(dashId);
 
     const storedBook =
       bookFromUrl ||
@@ -1305,6 +1365,27 @@
         if (remote) applyPayload(remote, { force: false });
       } catch {
         // ignore offline / missing remote
+      }
+    }
+
+    // Last-chance restore: known Kuwait book in cloud if this device went blank.
+    if (dashId === "kwd" && expenseCount(state) === 0) {
+      const fallbackBook =
+        state.bookId ||
+        bookFromUrl ||
+        localStorage.getItem(bookKey("kwd")) ||
+        localStorage.getItem(LEGACY_BOOK_KEY) ||
+        "";
+      if (fallbackBook) {
+        try {
+          const remote = await loadFromGithub(fallbackBook);
+          if (remote && expenseCount(remote) > 0) {
+            state.bookId = fallbackBook;
+            applyPayload(remote, { force: true });
+          }
+        } catch {
+          // ignore
+        }
       }
     }
 
@@ -1540,7 +1621,16 @@
     const packed =
       params.get("d") ||
       (location.hash.startsWith("#d=") ? location.hash.slice(3) : "");
-    const dashFromUrl = normalizeDash(params.get("dash") || localStorage.getItem(DASH_KEY) || "kwd");
+
+    let dashFromUrl = params.get("dash");
+    if (!dashFromUrl && bookFromUrl) {
+      const kwdBook =
+        localStorage.getItem(bookKey("kwd")) || localStorage.getItem(LEGACY_BOOK_KEY) || "";
+      const inrBook = localStorage.getItem(bookKey("inr")) || "";
+      if (bookFromUrl === inrBook && bookFromUrl !== kwdBook) dashFromUrl = "inr";
+      else dashFromUrl = "kwd";
+    }
+    dashFromUrl = normalizeDash(dashFromUrl || localStorage.getItem(DASH_KEY) || "kwd");
 
     await loadDashboardLedger(dashFromUrl, { bookFromUrl, packed });
     await updateAddressBar();
@@ -1557,6 +1647,19 @@
       !!state.name ||
       (state.budget > 0 && state.updatedAt > 0 && localStorage.getItem(initKey));
     const isFirstRun = !localStorage.getItem(initKey) && !hasData;
+
+    // If INR is empty but Kuwait still has expenses, tip the user to switch tabs.
+    if (activeDash === "inr" && expenseCount(state) === 0) {
+      try {
+        const kwdRaw = localStorage.getItem(storageKey("kwd"));
+        const kwd = kwdRaw ? JSON.parse(kwdRaw) : null;
+        if (expenseCount(kwd) > 0) {
+          showToast("Your saved expenses are on the KWD tab");
+        }
+      } catch {
+        // ignore
+      }
+    }
 
     if (isFirstRun) {
       await saveState({ quiet: true });
