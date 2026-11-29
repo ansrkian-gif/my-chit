@@ -21,40 +21,67 @@
       var path = location.pathname;
       var params = new URLSearchParams(location.search);
       var book = params.get("book") || "";
+      var dash = (params.get("dash") || "").toLowerCase();
       var cookiePath = path.replace(/\/index\.html$/, "/");
       if (!cookiePath.endsWith("/")) cookiePath += "/";
-      function readBookCookie() {
-        var match = document.cookie.match(/(?:^|; )daybook_book=([^;]*)/);
+      function readCookie(name) {
+        var match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
         return match ? decodeURIComponent(match[1]) : "";
       }
-      function writeBookCookie(id) {
-        if (!id) return;
+      function writeCookie(name, value) {
+        if (!value) return;
         document.cookie =
-          "daybook_book=" +
-          encodeURIComponent(id) +
+          name +
+          "=" +
+          encodeURIComponent(value) +
           "; Path=" +
           cookiePath +
           "; Max-Age=31536000; SameSite=Lax";
+      }
+      if (dash === "kwd" || dash === "inr") {
+        writeCookie("daybook_dash", dash);
         try {
-          localStorage.setItem("daybook.bookId", id);
+          localStorage.setItem("daybook.dashboard", dash);
         } catch (e) {}
       }
       if (book) {
-        writeBookCookie(book);
+        writeCookie("daybook_book", book);
+        try {
+          localStorage.setItem("daybook.bookId", book);
+          if (dash === "kwd" || dash === "inr") {
+            localStorage.setItem("daybook.bookId." + dash, book);
+          }
+        } catch (e) {}
         return;
       }
-      var remembered =
-        readBookCookie() ||
+      var rememberedDash =
+        dash ||
+        readCookie("daybook_dash") ||
         (function () {
           try {
-            return localStorage.getItem("daybook.bookId") || "";
+            return localStorage.getItem("daybook.dashboard") || "kwd";
+          } catch (e) {
+            return "kwd";
+          }
+        })();
+      if (rememberedDash !== "inr") rememberedDash = "kwd";
+      var remembered =
+        readCookie("daybook_book") ||
+        (function () {
+          try {
+            return (
+              localStorage.getItem("daybook.bookId." + rememberedDash) ||
+              localStorage.getItem("daybook.bookId") ||
+              ""
+            );
           } catch (e) {
             return "";
           }
         })();
-      if (!remembered) return;
+      if (!remembered && rememberedDash === "kwd") return;
       var next = new URL(location.href);
-      next.searchParams.set("book", remembered);
+      next.searchParams.set("dash", rememberedDash);
+      if (remembered) next.searchParams.set("book", remembered);
       location.replace(next.toString());
     })();
   </script>
@@ -74,13 +101,19 @@
         <p class="brand-date" id="headerDate">Today</p>
       </div>
     </div>
-    <button type="button" class="ghost-btn" id="settingsBtn" aria-label="Budget settings">Budget</button>
+    <div class="topbar-actions">
+      <div class="dash-switch" role="group" aria-label="Dashboard">
+        <button type="button" class="dash-btn is-active" id="dashKwdBtn" data-dash="kwd" aria-pressed="true">KWD</button>
+        <button type="button" class="dash-btn" id="dashInrBtn" data-dash="inr" aria-pressed="false">INR</button>
+      </div>
+      <button type="button" class="ghost-btn" id="settingsBtn" aria-label="Budget settings">Budget</button>
+    </div>
   </header>
 
   <main class="shell">
     <section class="hero" aria-labelledby="heroTitle">
       <p class="eyebrow" id="monthLabel">This month</p>
-      <h1 class="hero-title" id="heroTitle">Daybook</h1>
+      <h1 class="hero-title" id="heroTitle">Daybook · Kuwait</h1>
       <p class="hero-sub" id="heroSub">Log today’s spend. Stay inside your budget.</p>
 
       <div class="meter" role="img" aria-labelledby="remainingLabel">
@@ -164,13 +197,7 @@
         <label class="field">
           <span>Category</span>
           <select id="categoryInput" name="category" required>
-            <option value="Food">Food</option>
-            <option value="Transport">Transport</option>
-            <option value="Shopping">Shopping</option>
-            <option value="Bills">Bills</option>
-            <option value="Health">Health</option>
-            <option value="Fun">Fun</option>
-            <option value="Other" selected>Other</option>
+            <!-- filled by app.js from the active dashboard -->
           </select>
         </label>
         <label class="field">
@@ -293,16 +320,8 @@
           </div>
         </label>
         <label class="field">
-          <span>Currency</span>
-          <select id="currencyInput">
-            <option value="KWD">KWD — Kuwaiti Dinar</option>
-            <option value="AED">AED — UAE Dirham</option>
-            <option value="SAR">SAR — Saudi Riyal</option>
-            <option value="USD">USD — US Dollar</option>
-            <option value="EUR">EUR — Euro</option>
-            <option value="INR">INR — Indian Rupee</option>
-            <option value="GBP">GBP — British Pound</option>
-          </select>
+          <span>Dashboard currency</span>
+          <input id="currencyInput" type="text" readonly />
         </label>
         <label class="field">
           <span>Your name <em>(optional)</em></span>

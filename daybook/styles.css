@@ -76,6 +76,39 @@ button, input, select {
   border-bottom: 1px solid var(--line);
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.dash-switch {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.2rem;
+  padding: 0.18rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(7, 19, 31, 0.55);
+}
+
+.dash-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.dash-btn.is-active {
+  background: rgba(61, 155, 143, 0.28);
+  color: #e8fff9;
+}
+
 .brand {
   display: flex;
   align-items: center;

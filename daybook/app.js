@@ -1,8 +1,9 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "daybook.v1";
-  const BOOK_KEY = "daybook.bookId";
+  const STORAGE_KEY_BASE = "daybook.v1";
+  const BOOK_KEY_BASE = "daybook.bookId";
+  const DASH_KEY = "daybook.dashboard";
   const IDB_NAME = "daybook-db";
   const IDB_STORE = "state";
   const RING = 2 * Math.PI * 52;
@@ -16,15 +17,74 @@
   const SYNC_API = "https://casinos-increasingly-precisely-reed.trycloudflare.com";
   const REPO_API = "https://api.github.com/repos/ansrkian-gif/my-chit";
 
-  const defaultState = () => ({
-    bookId: "",
-    budget: 300,
-    currency: "KWD",
-    name: "",
-    expenses: [],
-    lastSummaryDate: "",
-    updatedAt: 0,
-  });
+  const SHARED_CATEGORIES = [
+    "Food",
+    "Transport",
+    "Shopping",
+    "Bills",
+    "Health",
+    "Fun",
+    "House Rent",
+    "Groceries",
+    "Hospital and Medicine",
+    "Loan repayment",
+    "Electricity",
+    "Baby care",
+    "Other",
+  ];
+
+  const DASHBOARDS = {
+    kwd: {
+      id: "kwd",
+      label: "Kuwait",
+      currency: "KWD",
+      defaultBudget: 300,
+      amountStep: "0.001",
+      amountMin: "0.001",
+      amountPlaceholder: "0.000",
+      categories: SHARED_CATEGORIES,
+    },
+    inr: {
+      id: "inr",
+      label: "India",
+      currency: "INR",
+      defaultBudget: 50000,
+      amountStep: "0.01",
+      amountMin: "0.01",
+      amountPlaceholder: "0.00",
+      categories: SHARED_CATEGORIES,
+    },
+  };
+
+  function normalizeDash(id) {
+    return id === "inr" ? "inr" : "kwd";
+  }
+
+  function dashConfig(id = activeDash) {
+    return DASHBOARDS[normalizeDash(id)];
+  }
+
+  function storageKey(id = activeDash) {
+    return `${STORAGE_KEY_BASE}.${normalizeDash(id)}`;
+  }
+
+  function bookKey(id = activeDash) {
+    return `${BOOK_KEY_BASE}.${normalizeDash(id)}`;
+  }
+
+  const defaultState = (id = activeDash) => {
+    const dash = dashConfig(id);
+    return {
+      bookId: "",
+      dashboard: dash.id,
+      budget: dash.defaultBudget,
+      currency: dash.currency,
+      name: "",
+      expenses: [],
+      lastSummaryDate: "",
+      updatedAt: 0,
+    };
+  };
 
   const els = {
     headerDate: document.getElementById("headerDate"),
@@ -66,6 +126,9 @@
     currencyPrefix: document.getElementById("currencyPrefix"),
     settingsCurrencyPrefix: document.getElementById("settingsCurrencyPrefix"),
     settingsBtn: document.getElementById("settingsBtn"),
+    dashKwdBtn: document.getElementById("dashKwdBtn"),
+    dashInrBtn: document.getElementById("dashInrBtn"),
+    heroTitle: document.getElementById("heroTitle"),
     showSummaryBtn: document.getElementById("showSummaryBtn"),
     summaryModal: document.getElementById("summaryModal"),
     settingsModal: document.getElementById("settingsModal"),
@@ -97,29 +160,54 @@
     toast: document.getElementById("toast"),
   };
 
-  let state = defaultState();
+  let activeDash = normalizeDash(localStorage.getItem(DASH_KEY) || "kwd");
+  let state = defaultState(activeDash);
   let viewDate = "";
   let toastTimer = null;
   let syncTimer = null;
   let booting = true;
 
-  function normalizeState(parsed) {
+  // Legacy single-ledger keys (pre dual-dashboard).
+  const LEGACY_STORAGE_KEY = STORAGE_KEY_BASE;
+  const LEGACY_BOOK_KEY = BOOK_KEY_BASE;
+
+  function normalizeState(parsed, id = activeDash) {
+    const dash = dashConfig(id);
+    const base = defaultState(id);
     return {
-      ...defaultState(),
+      ...base,
       ...(parsed || {}),
+      dashboard: dash.id,
+      currency: dash.currency,
       expenses: Array.isArray(parsed?.expenses) ? parsed.expenses : [],
       updatedAt: Number(parsed?.updatedAt || 0),
-      budget: Number(parsed?.budget || 0),
+      budget: Number(parsed?.budget ?? dash.defaultBudget),
     };
   }
 
-  function loadLocal() {
+  function migrateLegacyLedger() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return defaultState();
-      return normalizeState(JSON.parse(raw));
+      if (localStorage.getItem(storageKey("kwd"))) return;
+      const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (!raw) return;
+      localStorage.setItem(storageKey("kwd"), raw);
+      const legacyBook = localStorage.getItem(LEGACY_BOOK_KEY);
+      if (legacyBook) localStorage.setItem(bookKey("kwd"), legacyBook);
+      if (localStorage.getItem(`${LEGACY_STORAGE_KEY}.initialized`)) {
+        localStorage.setItem(`${storageKey("kwd")}.initialized`, "1");
+      }
     } catch {
-      return defaultState();
+      // ignore
+    }
+  }
+
+  function loadLocal(id = activeDash) {
+    try {
+      const raw = localStorage.getItem(storageKey(id));
+      if (!raw) return defaultState(id);
+      return normalizeState(JSON.parse(raw), id);
+    } catch {
+      return defaultState(id);
     }
   }
 
@@ -169,9 +257,17 @@
 
   function persistLocal() {
     const payload = exportPayload();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    localStorage.setItem(BOOK_KEY, payload.bookId);
-    localStorage.setItem(STORAGE_KEY + ".initialized", "1");
+    localStorage.setItem(storageKey(), JSON.stringify(payload));
+    localStorage.setItem(bookKey(), payload.bookId);
+    localStorage.setItem(DASH_KEY, activeDash);
+    localStorage.setItem(`${storageKey()}.initialized`, "1");
+    // Keep legacy keys pointed at Kuwait so older shortcuts still open KWD data.
+    if (activeDash === "kwd") {
+      localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(payload));
+      localStorage.setItem(LEGACY_BOOK_KEY, payload.bookId);
+      localStorage.setItem(`${LEGACY_STORAGE_KEY}.initialized`, "1");
+    }
+    idbSet(`snapshot:${activeDash}`, payload);
     idbSet("snapshot", payload);
     idbSet(`book:${payload.bookId}`, payload);
   }
@@ -179,10 +275,12 @@
   function ensureBookId() {
     if (!state.bookId) {
       state.bookId =
-        localStorage.getItem(BOOK_KEY) ||
+        localStorage.getItem(bookKey()) ||
+        (activeDash === "kwd" ? localStorage.getItem(LEGACY_BOOK_KEY) : "") ||
         uid().replaceAll("-", "").slice(0, 12);
     }
-    localStorage.setItem(BOOK_KEY, state.bookId);
+    localStorage.setItem(bookKey(), state.bookId);
+    if (activeDash === "kwd") localStorage.setItem(LEGACY_BOOK_KEY, state.bookId);
     rememberBookForHomescreen(state.bookId);
     return state.bookId;
   }
@@ -306,10 +404,12 @@
   }
 
   function exportPayload() {
+    const dash = dashConfig();
     return {
       bookId: ensureBookId(),
+      dashboard: dash.id,
       budget: state.budget,
-      currency: state.currency,
+      currency: dash.currency,
       name: state.name,
       expenses: state.expenses,
       lastSummaryDate: state.lastSummaryDate,
@@ -364,6 +464,7 @@
     const url = new URL(location.href);
     url.search = "";
     url.hash = "";
+    url.searchParams.set("dash", activeDash);
     url.searchParams.set("book", ensureBookId());
     // Keep payload in the query string (not hash) so copied/shared links
     // still restore data in messengers that strip #fragments.
@@ -406,7 +507,7 @@
   }
 
   async function refreshFromCloud({ render = true } = {}) {
-    const bookId = state.bookId || localStorage.getItem(BOOK_KEY) || "";
+    const bookId = state.bookId || localStorage.getItem(bookKey()) || "";
     if (!bookId) return false;
     try {
       const remote = await loadFromGithub(bookId);
@@ -421,7 +522,7 @@
 
   function applyPayload(payload, { force = false } = {}) {
     if (!payload || typeof payload !== "object") return false;
-    const incoming = normalizeState(payload);
+    const incoming = normalizeState(payload, activeDash);
     if (!force && stateScore(incoming) < stateScore(state)) {
       return false;
     }
@@ -436,6 +537,8 @@
     }
     state = {
       ...incoming,
+      dashboard: activeDash,
+      currency: dashConfig().currency,
       bookId: incoming.bookId || state.bookId || ensureBookId(),
     };
     persistLocal();
@@ -582,6 +685,8 @@
       const cookiePath = path.endsWith("/") ? path : `${path}/`;
       document.cookie =
         `daybook_book=${encodeURIComponent(bookId)}; Path=${cookiePath}; Max-Age=31536000; SameSite=Lax`;
+      document.cookie =
+        `daybook_dash=${encodeURIComponent(activeDash)}; Path=${cookiePath}; Max-Age=31536000; SameSite=Lax`;
     } catch {
       // ignore
     }
@@ -589,10 +694,17 @@
       navigator.serviceWorker.controller.postMessage({
         type: "daybook-set-book",
         bookId,
+        dash: activeDash,
       });
     } else if (navigator.serviceWorker) {
       navigator.serviceWorker.ready
-        .then((reg) => reg.active?.postMessage({ type: "daybook-set-book", bookId }))
+        .then((reg) =>
+          reg.active?.postMessage({
+            type: "daybook-set-book",
+            bookId,
+            dash: activeDash,
+          })
+        )
         .catch(() => {});
     }
   }
@@ -600,18 +712,19 @@
   async function updateDynamicManifest() {
     try {
       const bookId = ensureBookId();
+      const dash = dashConfig();
       rememberBookForHomescreen(bookId);
-      const start = new URL(`?book=${bookId}`, location.href);
+      const start = new URL(`?dash=${dash.id}&book=${bookId}`, location.href);
       // Drop packed payload from the installed shortcut URL — Home Screen
       // truncates long ?d= links and then opens a blank book.
       start.searchParams.delete("d");
       start.hash = "";
       const scope = new URL("./", location.href);
       const manifest = {
-        name: "Daybook",
-        short_name: "Daybook",
+        name: `Daybook · ${dash.label}`,
+        short_name: `Daybook ${dash.currency}`,
         description: "Track daily expenses and stay within your budget.",
-        id: `${scope.pathname}?book=${bookId}`,
+        id: `${scope.pathname}?dash=${dash.id}&book=${bookId}`,
         start_url: start.pathname + start.search,
         scope: scope.pathname,
         display: "standalone",
@@ -1087,8 +1200,39 @@
       .replaceAll('"', "&quot;");
   }
 
+  function fillCategoryOptions(preferred = "Other") {
+    if (!els.categoryInput) return;
+    const categories = dashConfig().categories.slice();
+    const current = preferred || els.categoryInput.value || "Other";
+    els.categoryInput.innerHTML = categories
+      .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      .join("");
+    els.categoryInput.value = categories.includes(current) ? current : "Other";
+  }
+
+  function syncDashboardUi() {
+    const dash = dashConfig();
+    const isInr = dash.id === "inr";
+    els.dashKwdBtn?.classList.toggle("is-active", !isInr);
+    els.dashInrBtn?.classList.toggle("is-active", isInr);
+    els.dashKwdBtn?.setAttribute("aria-pressed", (!isInr).toString());
+    els.dashInrBtn?.setAttribute("aria-pressed", isInr.toString());
+    if (els.heroTitle) els.heroTitle.textContent = `Daybook · ${dash.label}`;
+    if (els.amountInput) {
+      els.amountInput.step = dash.amountStep;
+      els.amountInput.min = dash.amountMin;
+      els.amountInput.placeholder = dash.amountPlaceholder;
+    }
+    if (els.budgetInput) {
+      els.budgetInput.step = dash.amountStep;
+      els.budgetInput.min = "0";
+    }
+    fillCategoryOptions(els.categoryInput?.value || "Other");
+  }
+
   function renderHeader() {
     const today = toISODate();
+    const dash = dashConfig();
     els.headerDate.textContent = formatShortDate(today);
     els.monthLabel.textContent = parseISODate(today).toLocaleDateString("en-GB", {
       month: "long",
@@ -1097,8 +1241,13 @@
     els.heroSub.textContent = state.name.trim()
       ? `${state.name.trim()}, log today’s spend and watch what’s left.`
       : "Log today’s spend. Stay inside your budget.";
-    els.currencyPrefix.textContent = state.currency;
-    els.settingsCurrencyPrefix.textContent = state.currency;
+    state.currency = dash.currency;
+    els.currencyPrefix.textContent = dash.currency;
+    els.settingsCurrencyPrefix.textContent = dash.currency;
+    if (els.currencyInput) {
+      els.currencyInput.value = `${dash.currency} — ${dash.label}`;
+    }
+    syncDashboardUi();
   }
 
   function renderAll() {
@@ -1112,6 +1261,74 @@
     renderToday();
     renderCharts();
     renderHistory();
+  }
+
+  async function loadDashboardLedger(id, { bookFromUrl = "", packed = "" } = {}) {
+    const dashId = normalizeDash(id);
+    activeDash = dashId;
+    localStorage.setItem(DASH_KEY, dashId);
+
+    const local = loadLocal(dashId);
+    const idbSnap = normalizeState(await idbGet(`snapshot:${dashId}`), dashId);
+    const legacySnap =
+      dashId === "kwd" ? normalizeState(await idbGet("snapshot"), dashId) : null;
+    let best =
+      pickNewer(pickNewer(local, idbSnap), legacySnap) || defaultState(dashId);
+
+    const storedBook =
+      bookFromUrl ||
+      localStorage.getItem(bookKey(dashId)) ||
+      (dashId === "kwd" ? localStorage.getItem(LEGACY_BOOK_KEY) : "") ||
+      best.bookId ||
+      "";
+    if (storedBook) best.bookId = storedBook;
+
+    if (best.bookId) {
+      const idbBook = normalizeState(await idbGet(`book:${best.bookId}`), dashId);
+      best = pickNewer(best, idbBook) || best;
+    }
+
+    state = normalizeState(best, dashId);
+
+    if (packed) {
+      try {
+        const payload = await decompressPayload(packed);
+        if (payload) applyPayload(payload, { force: false });
+      } catch {
+        // ignore bad packed payloads
+      }
+    }
+
+    if (state.bookId) {
+      try {
+        const remote = await loadFromGithub(state.bookId);
+        if (remote) applyPayload(remote, { force: false });
+      } catch {
+        // ignore offline / missing remote
+      }
+    }
+
+    ensureBookId();
+    state.currency = dashConfig(dashId).currency;
+    state.dashboard = dashId;
+    persistLocal();
+  }
+
+  async function switchDashboard(nextId) {
+    const target = normalizeDash(nextId);
+    if (target === activeDash) return;
+    persistLocal();
+    queueCloudMirror();
+    await loadDashboardLedger(target);
+    viewDate = toISODate();
+    if (els.dateInput) els.dateInput.value = viewDate;
+    if (els.viewDateInput) els.viewDateInput.value = viewDate;
+    resetPayByFields();
+    await updateAddressBar();
+    await updateDynamicManifest();
+    renderAll();
+    queueCloudMirror();
+    showToast(`${dashConfig().label} dashboard ready`);
   }
 
   async function addExpense(payload) {
@@ -1140,8 +1357,10 @@
   }
 
   function openSettings() {
+    const dash = dashConfig();
     els.budgetInput.value = String(state.budget);
-    els.currencyInput.value = state.currency;
+    if (els.currencyInput) els.currencyInput.value = `${dash.currency} — ${dash.label}`;
+    els.settingsCurrencyPrefix.textContent = dash.currency;
     els.nameInput.value = state.name;
     if (els.ghTokenInput) {
       els.ghTokenInput.value = localStorage.getItem("daybook.ghToken") || "";
@@ -1266,6 +1485,8 @@
   els.showSummaryBtn.addEventListener("click", () => showDailySummary({ force: true }));
   els.copySyncBtn?.addEventListener("click", () => copySyncLink());
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
+  els.dashKwdBtn?.addEventListener("click", () => switchDashboard("kwd"));
+  els.dashInrBtn?.addEventListener("click", () => switchDashboard("inr"));
 
   els.settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1276,7 +1497,8 @@
     }
     const wasFirstSetup = !state.lastSummaryDate;
     state.budget = budget;
-    state.currency = els.currencyInput.value;
+    state.currency = dashConfig().currency;
+    state.dashboard = activeDash;
     state.name = els.nameInput.value.trim();
     if (els.ghTokenInput) {
       const token = els.ghTokenInput.value.trim();
@@ -1311,48 +1533,16 @@
     els.dateInput.value = viewDate;
     if (els.viewDateInput) els.viewDateInput.value = viewDate;
 
+    migrateLegacyLedger();
+
     const params = new URLSearchParams(location.search);
     const bookFromUrl = params.get("book") || "";
     const packed =
       params.get("d") ||
       (location.hash.startsWith("#d=") ? location.hash.slice(3) : "");
+    const dashFromUrl = normalizeDash(params.get("dash") || localStorage.getItem(DASH_KEY) || "kwd");
 
-    const local = loadLocal();
-    const idbSnap = normalizeState(await idbGet("snapshot"));
-    let best = pickNewer(local, idbSnap) || defaultState();
-
-    if (bookFromUrl) best.bookId = bookFromUrl;
-    if (!best.bookId) best.bookId = localStorage.getItem(BOOK_KEY) || "";
-
-    if (best.bookId) {
-      const idbBook = normalizeState(await idbGet(`book:${best.bookId}`));
-      best = pickNewer(best, idbBook) || best;
-    }
-
-    state = normalizeState(best);
-
-    if (packed) {
-      try {
-        const payload = await decompressPayload(packed);
-        if (payload) applyPayload(payload, { force: false });
-      } catch {
-        // ignore bad packed payloads
-      }
-    }
-
-    const bookId = bookFromUrl || state.bookId || localStorage.getItem(BOOK_KEY) || "";
-    if (bookId) {
-      state.bookId = bookId;
-      try {
-        const remote = await loadFromGithub(bookId);
-        if (remote) applyPayload(remote, { force: false });
-      } catch {
-        // ignore offline / missing remote
-      }
-    }
-
-    ensureBookId();
-    persistLocal();
+    await loadDashboardLedger(dashFromUrl, { bookFromUrl, packed });
     await updateAddressBar();
     await updateDynamicManifest();
     renderAll();
@@ -1361,11 +1551,12 @@
     // Push latest local snapshot to cloud so other opens can fetch it.
     queueCloudMirror();
 
+    const initKey = `${storageKey()}.initialized`;
     const hasData =
       state.expenses.length > 0 ||
       !!state.name ||
-      (state.budget > 0 && state.updatedAt > 0 && localStorage.getItem(STORAGE_KEY + ".initialized"));
-    const isFirstRun = !localStorage.getItem(STORAGE_KEY + ".initialized") && !hasData;
+      (state.budget > 0 && state.updatedAt > 0 && localStorage.getItem(initKey));
+    const isFirstRun = !localStorage.getItem(initKey) && !hasData;
 
     if (isFirstRun) {
       await saveState({ quiet: true });
@@ -1373,7 +1564,7 @@
     } else {
       maybeShowDailyPopup();
       if (state.expenses.length) {
-        showToast("Your Daybook is ready");
+        showToast(`${dashConfig().label} Daybook is ready`);
       }
     }
   }
@@ -1404,11 +1595,14 @@
     navigator.serviceWorker
       .register("./sw.js")
       .then(() => {
-        rememberBookForHomescreen(state.bookId || localStorage.getItem(BOOK_KEY) || "");
+        rememberBookForHomescreen(
+          state.bookId || localStorage.getItem(bookKey()) || ""
+        );
       })
       .catch(() => {});
   }
 
   syncPayByUi();
+  syncDashboardUi();
   boot();
 })();
