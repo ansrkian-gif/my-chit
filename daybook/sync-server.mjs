@@ -65,12 +65,80 @@ async function gh(path, { method = "GET", body, token } = {}) {
   return { ok: response.ok, status: response.status, json };
 }
 
+function expenseKey(expense) {
+  if (expense?.id) return `id:${expense.id}`;
+  return `fp:${expense?.date || ""}|${expense?.amount || ""}|${expense?.category || ""}|${expense?.note || ""}|${expense?.createdAt || ""}`;
+}
+
+function mergeExpenses(aList, bList) {
+  const map = new Map();
+  for (const expense of [...(aList || []), ...(bList || [])]) {
+    if (!expense || typeof expense !== "object") continue;
+    const key = expenseKey(expense);
+    const prev = map.get(key);
+    if (!prev) {
+      map.set(key, expense);
+      continue;
+    }
+    const prevTime = Number(prev.createdAt || 0);
+    const nextTime = Number(expense.createdAt || 0);
+    const newer = nextTime >= prevTime ? expense : prev;
+    const older = newer === expense ? prev : expense;
+    map.set(key, {
+      ...older,
+      ...newer,
+      payBy: newer.payBy || older.payBy || "cash",
+      cardType:
+        (newer.payBy || older.payBy) === "online"
+          ? newer.cardType || older.cardType || "debit"
+          : "",
+    });
+  }
+  return [...map.values()].sort(
+    (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
+  );
+}
+
+function mergeBooks(existing, incoming) {
+  if (!existing) return incoming;
+  if (!incoming) return existing;
+  const newer =
+    Number(incoming.updatedAt || 0) >= Number(existing.updatedAt || 0)
+      ? incoming
+      : existing;
+  const older = newer === incoming ? existing : incoming;
+  return {
+    ...older,
+    ...newer,
+    bookId: newer.bookId || older.bookId,
+    name: newer.name || older.name || "",
+    budget: Number(newer.budget || 0) > 0 ? newer.budget : older.budget,
+    expenses: mergeExpenses(existing.expenses, incoming.expenses),
+    updatedAt: Math.max(
+      Number(existing.updatedAt || 0),
+      Number(incoming.updatedAt || 0)
+    ),
+  };
+}
+
 async function putBook(bookId, payload, token) {
   const path = `daybook/cloud/${bookId}.json`;
-  const content = Buffer.from(JSON.stringify(payload, null, 2) + "\n").toString("base64");
   let sha;
+  let existingBook = null;
   const existing = await gh(`/contents/${path}?ref=${BRANCH}`, { token });
-  if (existing.ok) sha = existing.json.sha;
+  if (existing.ok) {
+    sha = existing.json.sha;
+    try {
+      existingBook = JSON.parse(
+        Buffer.from(existing.json.content.replace(/\n/g, ""), "base64").toString("utf8")
+      );
+    } catch {
+      existingBook = null;
+    }
+  }
+  const merged = mergeBooks(existingBook, payload);
+  merged.bookId = bookId;
+  const content = Buffer.from(JSON.stringify(merged, null, 2) + "\n").toString("base64");
   const write = await gh(`/contents/${path}`, {
     method: "PUT",
     token,
@@ -85,6 +153,22 @@ async function putBook(bookId, payload, token) {
 }
 
 async function getBook(bookId) {
+  const token = githubToken();
+  const path = `daybook/cloud/${bookId}.json`;
+  if (token) {
+    const existing = await gh(`/contents/${path}?ref=${BRANCH}`, { token });
+    if (existing.ok && existing.json?.content) {
+      try {
+        const json = JSON.parse(
+          Buffer.from(existing.json.content.replace(/\n/g, ""), "base64").toString("utf8")
+        );
+        return { ok: true, status: 200, json };
+      } catch {
+        // fall through to raw
+      }
+    }
+    if (existing.status === 404) return { ok: false, status: 404, json: null };
+  }
   const url = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/daybook/cloud/${bookId}.json?ts=${Date.now()}`;
   const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) return { ok: false, status: response.status, json: null };

@@ -14,7 +14,7 @@
   const CLOUD_BASE =
     `https://raw.githubusercontent.com/ansrkian-gif/my-chit/${CLOUD_BRANCH}/daybook/cloud`;
   // Optional live API; GitHub cloud files are the durable source of truth.
-  const SYNC_API = "https://casinos-increasingly-precisely-reed.trycloudflare.com";
+  const SYNC_API = "https://studio-outsourcing-venture-advised.trycloudflare.com";
   const REPO_API = "https://api.github.com/repos/ansrkian-gif/my-chit";
 
   const SHARED_CATEGORIES = [
@@ -317,18 +317,75 @@
     return Number(s.updatedAt || 0) * 1000 + expenseCount(s);
   }
 
-  function pickNewer(a, b) {
+  function expenseKey(expense) {
+    if (expense?.id) return `id:${expense.id}`;
+    return `fp:${expense?.date || ""}|${expense?.amount || ""}|${expense?.category || ""}|${expense?.note || ""}|${expense?.createdAt || ""}`;
+  }
+
+  function mergeExpensePair(a, b) {
     if (!a) return b || null;
     if (!b) return a;
-    const aCount = expenseCount(a);
-    const bCount = expenseCount(b);
-    // Never let an empty ledger replace one that still has expenses.
-    if (aCount > 0 && bCount === 0) return a;
-    if (bCount > 0 && aCount === 0) return b;
-    const aUpdated = Number(a.updatedAt || 0);
-    const bUpdated = Number(b.updatedAt || 0);
-    if (bUpdated !== aUpdated) return bUpdated > aUpdated ? b : a;
-    return bCount > aCount ? b : a;
+    const aTime = Number(a.createdAt || 0);
+    const bTime = Number(b.createdAt || 0);
+    const newer = bTime >= aTime ? b : a;
+    const older = newer === b ? a : b;
+    return {
+      ...older,
+      ...newer,
+      // Keep payment fields if only one side has them.
+      payBy: newer.payBy || older.payBy || "cash",
+      cardType:
+        (newer.payBy || older.payBy) === "online"
+          ? newer.cardType || older.cardType || "debit"
+          : "",
+    };
+  }
+
+  function mergeExpenses(aList, bList) {
+    const map = new Map();
+    for (const expense of [...(aList || []), ...(bList || [])]) {
+      if (!expense || typeof expense !== "object") continue;
+      const key = expenseKey(expense);
+      map.set(key, mergeExpensePair(map.get(key), expense));
+    }
+    return [...map.values()].sort(
+      (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
+    );
+  }
+
+  function mergeLedgers(a, b, dashId = activeDash) {
+    if (!a) return b ? normalizeState(b, dashId) : null;
+    if (!b) return normalizeState(a, dashId);
+    const left = normalizeState(a, dashId);
+    const right = normalizeState(b, dashId);
+    const newerMeta =
+      Number(right.updatedAt || 0) >= Number(left.updatedAt || 0) ? right : left;
+    const olderMeta = newerMeta === right ? left : right;
+    return normalizeState(
+      {
+        ...olderMeta,
+        ...newerMeta,
+        bookId: newerMeta.bookId || olderMeta.bookId || "",
+        name: newerMeta.name || olderMeta.name || "",
+        budget:
+          Number(newerMeta.budget || 0) > 0
+            ? newerMeta.budget
+            : olderMeta.budget,
+        lastSummaryDate: newerMeta.lastSummaryDate || olderMeta.lastSummaryDate || "",
+        expenses: mergeExpenses(left.expenses, right.expenses),
+        updatedAt: Math.max(
+          Number(left.updatedAt || 0),
+          Number(right.updatedAt || 0)
+        ),
+      },
+      dashId
+    );
+  }
+
+  function pickNewer(a, b) {
+    // Keep history from both sides; do not discard older expenses just because
+    // a smaller ledger was saved more recently.
+    return mergeLedgers(a, b);
   }
 
   function toISODate(date = new Date()) {
@@ -561,35 +618,26 @@
     const localCount = expenseCount(state);
     const incomingCount = expenseCount(incoming);
 
-    // Empty local should always accept a ledger that still has expenses.
-    if (!force && localCount === 0 && incomingCount > 0) {
-      state = {
-        ...incoming,
-        dashboard: activeDash,
-        currency: dashConfig().currency,
-        bookId: incoming.bookId || state.bookId || ensureBookId(),
-      };
-      persistLocal();
-      return true;
-    }
-
     // Never replace a richer local book with an empty payload.
     if (!force && localCount > 0 && incomingCount === 0) {
       return false;
     }
 
-    if (!force && stateScore(incoming) < stateScore(state)) {
-      return false;
-    }
-
+    const beforeCount = localCount;
+    const beforeUpdated = Number(state.updatedAt || 0);
+    const merged = mergeLedgers(state, incoming, activeDash);
     state = {
-      ...incoming,
+      ...merged,
       dashboard: activeDash,
       currency: dashConfig().currency,
-      bookId: incoming.bookId || state.bookId || ensureBookId(),
+      bookId: merged.bookId || state.bookId || ensureBookId(),
     };
     persistLocal();
-    return true;
+    return (
+      force ||
+      expenseCount(state) !== beforeCount ||
+      Number(state.updatedAt || 0) !== beforeUpdated
+    );
   }
 
   async function saveState({ quiet = false } = {}) {
@@ -609,7 +657,34 @@
   }
 
   async function mirrorToGithub() {
-    const payload = exportPayload();
+    let payload = exportPayload();
+    try {
+      // Merge with the latest cloud copy first so a partial device never
+      // wipes history that still only exists remotely.
+      const remote = await loadFromGithub(payload.bookId);
+      if (remote) {
+        const merged = mergeLedgers(remote, payload, activeDash);
+        if (expenseCount(merged) > expenseCount(state)) {
+          state = {
+            ...merged,
+            dashboard: activeDash,
+            currency: dashConfig().currency,
+            bookId: payload.bookId,
+          };
+          persistLocal();
+          if (!booting) renderAll();
+        }
+        payload = {
+          ...merged,
+          bookId: payload.bookId,
+          dashboard: activeDash,
+          currency: dashConfig().currency,
+        };
+      }
+    } catch {
+      // ignore offline merge failures
+    }
+
     try {
       sessionStorage.setItem(`daybook.cloud.${payload.bookId}`, JSON.stringify(payload));
     } catch {
@@ -1381,7 +1456,7 @@
           const remote = await loadFromGithub(fallbackBook);
           if (remote && expenseCount(remote) > 0) {
             state.bookId = fallbackBook;
-            applyPayload(remote, { force: true });
+            applyPayload(remote, { force: false });
           }
         } catch {
           // ignore
