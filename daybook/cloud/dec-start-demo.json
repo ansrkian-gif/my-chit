@@ -1,0 +1,20 @@
+{
+  "bookId": "dec-start-demo",
+  "dashboard": "kwd",
+  "budget": 300,
+  "currency": "KWD",
+  "name": "Sadiq Ali Syed",
+  "updatedAt": 1795985479460,
+  "expenses": [
+    {
+      "id": "dec1",
+      "amount": 1.25,
+      "category": "Groceries",
+      "note": "dec-start",
+      "date": "2026-12-01",
+      "payBy": "cash",
+      "cardType": "",
+      "createdAt": 1795985479460
+    }
+  ]
+}
