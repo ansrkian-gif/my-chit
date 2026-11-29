@@ -5,16 +5,6 @@
   "name": "Sadiq Ali Syed",
   "expenses": [
     {
-      "id": "merge-probe-1795984901",
-      "amount": 0.001,
-      "category": "Other",
-      "note": "merge-probe-keep-history",
-      "date": "2026-11-29",
-      "payBy": "cash",
-      "cardType": "",
-      "createdAt": 1795984901807
-    },
-    {
       "id": "9510aa0a-2c73-485e-bda5-f99b947c21d5",
       "amount": 1.85,
       "category": "Food",
