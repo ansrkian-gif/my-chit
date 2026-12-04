@@ -58,11 +58,13 @@
           return;
         }
         writeCookie("daybook_book", book);
+        writeCookie("daybook_book_" + dash, book);
         writeCookie("daybook_dash", dash);
         try {
-          localStorage.setItem("daybook.bookId", book);
           localStorage.setItem("daybook.dashboard", dash);
           localStorage.setItem("daybook.bookId." + dash, book);
+          // Legacy single book key stays Kuwait-only so India never inherits it.
+          if (dash === "kwd") localStorage.setItem("daybook.bookId", book);
         } catch (e) {}
         return;
       }
@@ -78,14 +80,16 @@
         })();
       if (rememberedDash !== "inr") rememberedDash = "kwd";
       var remembered =
-        readCookie("daybook_book") ||
+        readCookie("daybook_book_" + rememberedDash) ||
         (function () {
           try {
-            return (
-              localStorage.getItem("daybook.bookId." + rememberedDash) ||
-              localStorage.getItem("daybook.bookId") ||
-              ""
-            );
+            var scoped = localStorage.getItem("daybook.bookId." + rememberedDash) || "";
+            if (scoped) return scoped;
+            // Legacy fallback is Kuwait-only.
+            if (rememberedDash === "kwd") {
+              return readCookie("daybook_book") || localStorage.getItem("daybook.bookId") || "";
+            }
+            return "";
           } catch (e) {
             return "";
           }

@@ -176,6 +176,24 @@
   const LEGACY_STORAGE_KEY = STORAGE_KEY_BASE;
   const LEGACY_BOOK_KEY = BOOK_KEY_BASE;
 
+  function cloneExpenses(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map((expense) =>
+      expense && typeof expense === "object" ? { ...expense } : expense
+    );
+  }
+
+  function payloadMatchesDash(payload, id = activeDash) {
+    if (!payload || typeof payload !== "object") return false;
+    const dash = dashConfig(id);
+    const marked = String(payload.dashboard || "").toLowerCase();
+    if (marked === "kwd" || marked === "inr") return marked === dash.id;
+    const currency = String(payload.currency || "").toUpperCase();
+    if (currency === "KWD" || currency === "INR") return currency === dash.currency;
+    // Legacy Kuwait snapshots had no dashboard marker.
+    return dash.id === "kwd";
+  }
+
   function normalizeState(parsed, id = activeDash) {
     const dash = dashConfig(id);
     const base = defaultState(id);
@@ -184,10 +202,59 @@
       ...(parsed || {}),
       dashboard: dash.id,
       currency: dash.currency,
-      expenses: Array.isArray(parsed?.expenses) ? parsed.expenses : [],
+      expenses: cloneExpenses(parsed?.expenses),
       updatedAt: Number(parsed?.updatedAt || 0),
       budget: Number(parsed?.budget ?? dash.defaultBudget),
+      bookId: String(parsed?.bookId || ""),
     };
+  }
+
+  function otherDash(id = activeDash) {
+    return normalizeDash(id) === "inr" ? "kwd" : "inr";
+  }
+
+  function bookIdForDash(id = activeDash) {
+    const dashId = normalizeDash(id);
+    return (
+      localStorage.getItem(bookKey(dashId)) ||
+      (dashId === "kwd" ? localStorage.getItem(LEGACY_BOOK_KEY) : "") ||
+      ""
+    );
+  }
+
+  /** If both dashboards were pointed at the same cloud book, split them. */
+  function repairSharedBooks() {
+    try {
+      const kwdBook = bookIdForDash("kwd");
+      const inrBook = bookIdForDash("inr");
+      if (!kwdBook || !inrBook || kwdBook !== inrBook) return;
+
+      const fresh = uid().replaceAll("-", "").slice(0, 12);
+      const kwd = loadLocal("kwd");
+      let inr = loadLocal("inr");
+      const mirrored =
+        expenseCount(kwd) > 0 &&
+        expenseCount(inr) > 0 &&
+        kwd.expenses.every((expense) =>
+          inr.expenses.some((other) => expenseKey(expense) === expenseKey(other))
+        );
+
+      inr = {
+        ...inr,
+        bookId: fresh,
+        dashboard: "inr",
+        currency: "INR",
+        expenses: mirrored ? [] : cloneExpenses(inr.expenses),
+        updatedAt: Date.now(),
+      };
+      localStorage.setItem(bookKey("inr"), fresh);
+      localStorage.setItem(storageKey("inr"), JSON.stringify(inr));
+      localStorage.setItem(`${storageKey("inr")}.initialized`, "1");
+      idbSet(`snapshot:inr`, inr);
+      idbSet(`book:inr:${fresh}`, inr);
+    } catch {
+      // ignore
+    }
   }
 
   function migrateLegacyLedger() {
@@ -285,27 +352,35 @@
 
   function persistLocal() {
     const payload = exportPayload();
-    localStorage.setItem(storageKey(), JSON.stringify(payload));
-    localStorage.setItem(bookKey(), payload.bookId);
-    localStorage.setItem(DASH_KEY, activeDash);
-    localStorage.setItem(`${storageKey()}.initialized`, "1");
+    const dashId = normalizeDash(payload.dashboard || activeDash);
+    localStorage.setItem(storageKey(dashId), JSON.stringify(payload));
+    localStorage.setItem(bookKey(dashId), payload.bookId);
+    localStorage.setItem(DASH_KEY, dashId);
+    localStorage.setItem(`${storageKey(dashId)}.initialized`, "1");
     // Keep legacy keys pointed at Kuwait so older shortcuts still open KWD data.
-    if (activeDash === "kwd") {
+    if (dashId === "kwd") {
       localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(payload));
       localStorage.setItem(LEGACY_BOOK_KEY, payload.bookId);
       localStorage.setItem(`${LEGACY_STORAGE_KEY}.initialized`, "1");
+      // Shared legacy IDB snapshot is Kuwait-only.
+      idbSet("snapshot", payload);
+      idbSet(`book:${payload.bookId}`, payload);
     }
-    idbSet(`snapshot:${activeDash}`, payload);
-    idbSet("snapshot", payload);
-    idbSet(`book:${payload.bookId}`, payload);
+    idbSet(`snapshot:${dashId}`, payload);
+    idbSet(`book:${dashId}:${payload.bookId}`, payload);
   }
 
   function ensureBookId() {
-    if (!state.bookId) {
-      state.bookId =
+    const otherBook = bookIdForDash(otherDash());
+    if (!state.bookId || (otherBook && state.bookId === otherBook)) {
+      const owned =
         localStorage.getItem(bookKey()) ||
         (activeDash === "kwd" ? localStorage.getItem(LEGACY_BOOK_KEY) : "") ||
-        uid().replaceAll("-", "").slice(0, 12);
+        "";
+      state.bookId =
+        owned && owned !== otherBook
+          ? owned
+          : uid().replaceAll("-", "").slice(0, 12);
     }
     localStorage.setItem(bookKey(), state.bookId);
     if (activeDash === "kwd") localStorage.setItem(LEGACY_BOOK_KEY, state.bookId);
@@ -604,12 +679,13 @@
   }
 
   async function refreshFromCloud({ render = true } = {}) {
-    const bookId = state.bookId || localStorage.getItem(bookKey()) || "";
+    const dashId = activeDash;
+    const bookId = state.bookId || localStorage.getItem(bookKey(dashId)) || "";
     if (!bookId) return false;
     try {
-      const remote = await loadFromGithub(bookId);
+      const remote = await loadFromGithub(bookId, dashId);
       if (!remote) return false;
-      const changed = applyPayload(remote, { force: false });
+      const changed = applyPayload(remote, { force: false, dashId });
       if (changed && render && !booting) renderAll();
       return changed;
     } catch {
@@ -617,9 +693,16 @@
     }
   }
 
-  function applyPayload(payload, { force = false } = {}) {
+  function applyPayload(payload, { force = false, dashId = activeDash } = {}) {
     if (!payload || typeof payload !== "object") return false;
-    const incoming = normalizeState(payload, activeDash);
+    const targetDash = normalizeDash(dashId);
+    // Never blend Kuwait and India cloud/local snapshots into each other.
+    if (!force && !payloadMatchesDash(payload, targetDash)) {
+      return false;
+    }
+    if (targetDash !== activeDash) return false;
+
+    const incoming = normalizeState(payload, targetDash);
     const localCount = expenseCount(state);
     const incomingCount = expenseCount(incoming);
 
@@ -630,13 +713,22 @@
 
     const beforeCount = localCount;
     const beforeUpdated = Number(state.updatedAt || 0);
-    const merged = mergeLedgers(state, incoming, activeDash);
+    const merged = mergeLedgers(state, incoming, targetDash);
+    const otherBook = bookIdForDash(otherDash(targetDash));
+    let nextBook = state.bookId || "";
+    if (payloadMatchesDash(payload, targetDash) && incoming.bookId) {
+      nextBook = incoming.bookId;
+    }
+    if (otherBook && nextBook === otherBook) {
+      nextBook = state.bookId && state.bookId !== otherBook ? state.bookId : "";
+    }
     state = {
       ...merged,
-      dashboard: activeDash,
-      currency: dashConfig().currency,
-      bookId: merged.bookId || state.bookId || ensureBookId(),
+      dashboard: targetDash,
+      currency: dashConfig(targetDash).currency,
+      bookId: nextBook,
     };
+    ensureBookId();
     persistLocal();
     return (
       force ||
@@ -656,8 +748,12 @@
 
   function queueCloudMirror() {
     clearTimeout(syncTimer);
+    // Capture this dashboard's payload now so a later tab switch cannot
+    // upload or merge Kuwait data into India (or the reverse).
+    const dashId = activeDash;
+    const snapshot = exportPayload();
     syncTimer = setTimeout(() => {
-      mirrorToGithub().catch(() => {});
+      mirrorToGithub(snapshot, dashId).catch(() => {});
     }, 350);
   }
 
@@ -681,30 +777,51 @@
     }
   }
 
-  async function mirrorToGithub() {
-    let payload = exportPayload();
-    setSyncStatus("Cloud backup: saving…");
+  async function mirrorToGithub(seedPayload, dashId = activeDash) {
+    const expectedDash = normalizeDash(dashId);
+    let payload = {
+      ...(seedPayload || exportPayload()),
+      dashboard: expectedDash,
+      currency: dashConfig(expectedDash).currency,
+    };
+    if (expectedDash === activeDash) setSyncStatus("Cloud backup: saving…");
     try {
       // Merge with the latest cloud copy first so a partial device never
       // wipes history that still only exists remotely.
-      const remote = await loadFromGithub(payload.bookId);
-      if (remote) {
-        const merged = mergeLedgers(remote, payload, activeDash);
-        if (expenseCount(merged) > expenseCount(state)) {
+      const remote = await loadFromGithub(payload.bookId, expectedDash);
+      if (remote && payloadMatchesDash(remote, expectedDash)) {
+        const merged = mergeLedgers(remote, payload, expectedDash);
+        // Only write back into the live UI when this dashboard is still open.
+        if (
+          expectedDash === activeDash &&
+          expenseCount(merged) > expenseCount(state)
+        ) {
           state = {
             ...merged,
-            dashboard: activeDash,
-            currency: dashConfig().currency,
+            dashboard: expectedDash,
+            currency: dashConfig(expectedDash).currency,
             bookId: payload.bookId,
           };
           persistLocal();
           if (!booting) renderAll();
+        } else if (expectedDash !== activeDash) {
+          // Persist richer cloud merge into the inactive dashboard's slot only.
+          const parked = {
+            ...merged,
+            dashboard: expectedDash,
+            currency: dashConfig(expectedDash).currency,
+            bookId: payload.bookId,
+          };
+          localStorage.setItem(storageKey(expectedDash), JSON.stringify(parked));
+          localStorage.setItem(bookKey(expectedDash), payload.bookId);
+          idbSet(`snapshot:${expectedDash}`, parked);
+          idbSet(`book:${expectedDash}:${payload.bookId}`, parked);
         }
         payload = {
           ...merged,
           bookId: payload.bookId,
-          dashboard: activeDash,
-          currency: dashConfig().currency,
+          dashboard: expectedDash,
+          currency: dashConfig(expectedDash).currency,
         };
       }
     } catch {
@@ -729,8 +846,10 @@
           body: JSON.stringify(payload),
         });
         if (response.ok) {
-          state.cloudSyncedAt = Date.now();
-          setSyncStatus("Cloud backup: saved");
+          if (expectedDash === activeDash) {
+            state.cloudSyncedAt = Date.now();
+            setSyncStatus("Cloud backup: saved");
+          }
           return true;
         }
       } catch {
@@ -777,8 +896,10 @@
         }),
       });
       if (response.ok) {
-        state.cloudSyncedAt = Date.now();
-        setSyncStatus("Cloud backup: saved");
+        if (expectedDash === activeDash) {
+          state.cloudSyncedAt = Date.now();
+          setSyncStatus("Cloud backup: saved");
+        }
         // Also notify Actions path for redundancy (writes same branch).
         fetch(`${REPO_API}/dispatches`, {
           method: "POST",
@@ -797,21 +918,35 @@
     } catch {
       // fall through
     }
-    setSyncStatus(
-      "Cloud backup: offline — your backup link still holds the latest save"
-    );
+    if (expectedDash === activeDash) {
+      setSyncStatus(
+        "Cloud backup: offline — your backup link still holds the latest save"
+      );
+    }
     return false;
   }
 
-  async function loadFromGithub(bookId) {
+  async function loadFromGithub(bookId, dashId = activeDash) {
     if (!bookId) return null;
+    const targetDash = normalizeDash(dashId);
+    // Never load the other dashboard's cloud book into this one.
+    const otherBook = bookIdForDash(otherDash(targetDash));
+    if (otherBook && bookId === otherBook) return null;
+
+    let best = null;
+    const consider = (raw) => {
+      if (!raw || typeof raw !== "object") return;
+      if (!payloadMatchesDash(raw, targetDash)) return;
+      best = pickNewer(best, normalizeState(raw, targetDash));
+    };
+
     for (const api of syncApis) {
       try {
         const live = await fetch(`${api}/books/${bookId}`, {
           headers: { "Bypass-Tunnel-Reminder": "true" },
           cache: "no-store",
         });
-        if (live.ok) return normalizeState(await live.json(), activeDash);
+        if (live.ok) consider(await live.json());
       } catch {
         // try next
       }
@@ -822,12 +957,11 @@
       // Legacy path while older clients still wrote to main.
       `https://raw.githubusercontent.com/ansrkian-gif/my-chit/main/daybook/cloud/${bookId}.json?ts=${Date.now()}`,
     ];
-    let best = null;
     for (const url of urls) {
       try {
         const response = await fetch(url, { cache: "no-store" });
         if (!response.ok) continue;
-        best = pickNewer(best, normalizeState(await response.json(), activeDash));
+        consider(await response.json());
       } catch {
         // try next
       }
@@ -837,13 +971,16 @@
 
   function rememberBookForHomescreen(bookId) {
     if (!bookId) return;
+    const dashId = activeDash;
     try {
       const path = location.pathname.replace(/\/index\.html$/, "/");
       const cookiePath = path.endsWith("/") ? path : `${path}/`;
       document.cookie =
         `daybook_book=${encodeURIComponent(bookId)}; Path=${cookiePath}; Max-Age=31536000; SameSite=Lax`;
       document.cookie =
-        `daybook_dash=${encodeURIComponent(activeDash)}; Path=${cookiePath}; Max-Age=31536000; SameSite=Lax`;
+        `daybook_book_${dashId}=${encodeURIComponent(bookId)}; Path=${cookiePath}; Max-Age=31536000; SameSite=Lax`;
+      document.cookie =
+        `daybook_dash=${encodeURIComponent(dashId)}; Path=${cookiePath}; Max-Age=31536000; SameSite=Lax`;
     } catch {
       // ignore
     }
@@ -851,7 +988,7 @@
       navigator.serviceWorker.controller.postMessage({
         type: "daybook-set-book",
         bookId,
-        dash: activeDash,
+        dash: dashId,
       });
     } else if (navigator.serviceWorker) {
       navigator.serviceWorker.ready
@@ -859,7 +996,7 @@
           reg.active?.postMessage({
             type: "daybook-set-book",
             bookId,
-            dash: activeDash,
+            dash: dashId,
           })
         )
         .catch(() => {});
@@ -1424,6 +1561,7 @@
     const dashId = normalizeDash(id);
     activeDash = dashId;
     localStorage.setItem(DASH_KEY, dashId);
+    repairSharedBooks();
 
     const local = loadLocal(dashId);
     const idbSnap = normalizeState(await idbGet(`snapshot:${dashId}`), dashId);
@@ -1445,17 +1583,32 @@
         legacyLocal
       ) || defaultState(dashId);
 
+    const ownedBook = bookIdForDash(dashId);
+    const foreignBook = bookIdForDash(otherDash(dashId));
+    // Only honor ?book= when it belongs to this dashboard (or is still unclaimed).
+    const urlBookOk =
+      bookFromUrl &&
+      bookFromUrl !== foreignBook &&
+      (!ownedBook || bookFromUrl === ownedBook);
+
     const storedBook =
-      bookFromUrl ||
-      localStorage.getItem(bookKey(dashId)) ||
-      (dashId === "kwd" ? localStorage.getItem(LEGACY_BOOK_KEY) : "") ||
-      best.bookId ||
+      (urlBookOk ? bookFromUrl : "") ||
+      ownedBook ||
+      (best.bookId && best.bookId !== foreignBook ? best.bookId : "") ||
       "";
     if (storedBook) best.bookId = storedBook;
+    else best.bookId = "";
 
     if (best.bookId) {
-      const idbBook = normalizeState(await idbGet(`book:${best.bookId}`), dashId);
-      best = pickNewer(best, idbBook) || best;
+      const scoped = normalizeState(
+        await idbGet(`book:${dashId}:${best.bookId}`),
+        dashId
+      );
+      const legacyBook =
+        dashId === "kwd"
+          ? normalizeState(await idbGet(`book:${best.bookId}`), dashId)
+          : null;
+      best = pickNewer(pickNewer(best, scoped), legacyBook) || best;
     }
 
     state = normalizeState(best, dashId);
@@ -1463,7 +1616,7 @@
     if (packed) {
       try {
         const payload = await decompressPayload(packed);
-        if (payload) applyPayload(payload, { force: false });
+        if (payload) applyPayload(payload, { force: false, dashId });
       } catch {
         // ignore bad packed payloads
       }
@@ -1471,8 +1624,8 @@
 
     if (state.bookId) {
       try {
-        const remote = await loadFromGithub(state.bookId);
-        if (remote) applyPayload(remote, { force: false });
+        const remote = await loadFromGithub(state.bookId, dashId);
+        if (remote) applyPayload(remote, { force: false, dashId });
       } catch {
         // ignore offline / missing remote
       }
@@ -1482,16 +1635,16 @@
     if (dashId === "kwd" && expenseCount(state) === 0) {
       const fallbackBook =
         state.bookId ||
-        bookFromUrl ||
+        (urlBookOk ? bookFromUrl : "") ||
         localStorage.getItem(bookKey("kwd")) ||
         localStorage.getItem(LEGACY_BOOK_KEY) ||
         "";
-      if (fallbackBook) {
+      if (fallbackBook && fallbackBook !== bookIdForDash("inr")) {
         try {
-          const remote = await loadFromGithub(fallbackBook);
+          const remote = await loadFromGithub(fallbackBook, "kwd");
           if (remote && expenseCount(remote) > 0) {
             state.bookId = fallbackBook;
-            applyPayload(remote, { force: false });
+            applyPayload(remote, { force: false, dashId: "kwd" });
           }
         } catch {
           // ignore

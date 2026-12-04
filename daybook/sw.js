@@ -1,4 +1,4 @@
-const CACHE = "daybook-v14";
+const CACHE = "daybook-v15";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
 
@@ -23,11 +23,12 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("message", (event) => {
   const data = event.data || {};
   if (data.type === "daybook-set-book" && data.bookId) {
+    const dash = data.dash === "inr" ? "inr" : "kwd";
     event.waitUntil(
       caches.open(BOOK_CACHE).then((cache) =>
         cache.put(
           BOOK_KEY_URL,
-          new Response(JSON.stringify({ bookId: data.bookId }), {
+          new Response(JSON.stringify({ bookId: data.bookId, dash }), {
             headers: { "Content-Type": "application/json" },
           })
         )
@@ -36,14 +37,17 @@ self.addEventListener("message", (event) => {
   }
 });
 
-async function rememberedBookId() {
+async function rememberedLaunch() {
   try {
     const cached = await caches.open(BOOK_CACHE).then((c) => c.match(BOOK_KEY_URL));
-    if (!cached) return "";
+    if (!cached) return { bookId: "", dash: "kwd" };
     const body = await cached.json();
-    return body.bookId || "";
+    return {
+      bookId: body.bookId || "",
+      dash: body.dash === "inr" ? "inr" : "kwd",
+    };
   } catch {
-    return "";
+    return { bookId: "", dash: "kwd" };
   }
 }
 
@@ -67,10 +71,11 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate" && isAppNavigation(url) && !url.searchParams.get("book")) {
     event.respondWith(
       (async () => {
-        const bookId = await rememberedBookId();
-        if (bookId) {
+        const remembered = await rememberedLaunch();
+        if (remembered.bookId) {
           const next = new URL(request.url);
-          next.searchParams.set("book", bookId);
+          next.searchParams.set("book", remembered.bookId);
+          next.searchParams.set("dash", remembered.dash || "kwd");
           return Response.redirect(next.toString(), 302);
         }
         return fetch(request);
