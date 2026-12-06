@@ -158,10 +158,17 @@
     nameInput: document.getElementById("nameInput"),
     syncLinkInput: document.getElementById("syncLinkInput"),
     copySyncBtn: document.getElementById("copySyncBtn"),
+    settingsExportBtn: document.getElementById("settingsExportBtn"),
     ghTokenInput: document.getElementById("ghTokenInput"),
     syncBanner: document.getElementById("syncBanner"),
     bannerCopyBtn: document.getElementById("bannerCopyBtn"),
     prepareHomeBtn: document.getElementById("prepareHomeBtn"),
+    restorePanel: document.getElementById("restorePanel"),
+    exportFileBtn: document.getElementById("exportFileBtn"),
+    importFileInput: document.getElementById("importFileInput"),
+    clipboardRestoreBtn: document.getElementById("clipboardRestoreBtn"),
+    restorePasteInput: document.getElementById("restorePasteInput"),
+    restorePasteBtn: document.getElementById("restorePasteBtn"),
     iosHomeModal: document.getElementById("iosHomeModal"),
     iosPasteInput: document.getElementById("iosPasteInput"),
     iosRestoreBtn: document.getElementById("iosRestoreBtn"),
@@ -811,7 +818,188 @@
     if (copy) copy.hidden = false;
   }
 
+  function syncRestorePanel() {
+    if (!els.restorePanel) return;
+    // Show whenever this profile has no expenses (typical empty Home Screen icon).
+    els.restorePanel.hidden = expenseCount(state) > 0;
+  }
+
+  async function applyRestoredPayload(payload, { dash = "", book = "" } = {}) {
+    if (!payload || typeof payload !== "object") return false;
+    const resolvedDash = normalizeDash(
+      dash ||
+        payload.dashboard ||
+        (String(payload.currency || "").toUpperCase() === "INR" ? "inr" : activeDash)
+    );
+    activeDash = resolvedDash;
+    state = normalizeState(payload, resolvedDash);
+    if (book && book !== "local") state.bookId = book;
+    else if (payload.bookId) state.bookId = payload.bookId;
+    state.budget = readBudget(state.budget, dashConfig(resolvedDash).defaultBudget);
+    ensureBookId();
+    state.updatedAt = Math.max(Number(state.updatedAt || 0), Date.now());
+    persistLocal({ allowEmpty: false });
+    await updateAddressBar({ preferHomescreen: true });
+    await updateDynamicManifest({ forcePayload: true });
+    renderAll();
+    syncRestorePanel();
+    closeModal("iosHome");
+    showToast(`Restored ${state.expenses.length} expenses · budget ${formatMoney(state.budget)}`);
+    return expenseCount(state) > 0;
+  }
+
+  function extractBackupFromText(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return null;
+
+    // Raw JSON export
+    if (text.startsWith("{")) {
+      try {
+        return { payload: JSON.parse(text), book: "", dash: "" };
+      } catch {
+        // continue
+      }
+    }
+
+    let packed = "";
+    let book = "";
+    let dash = "";
+    try {
+      const url = new URL(text.replace(/\s+/g, ""), location.href);
+      packed = url.searchParams.get("d") || "";
+      book = url.searchParams.get("book") || "";
+      dash = url.searchParams.get("dash") || "";
+      if (!packed && url.hash.startsWith("#d=")) packed = url.hash.slice(3);
+    } catch {
+      // ignore
+    }
+
+    if (!packed) {
+      const match =
+        text.match(/[?&]d=([^&\s#]+)/i) ||
+        text.match(/#d=([^\s]+)/i) ||
+        text.match(/\b((?:c)?[gj]\.[A-Za-z0-9_-]+)/);
+      if (match) {
+        try {
+          packed = decodeURIComponent(match[1]);
+        } catch {
+          packed = match[1];
+        }
+      }
+    }
+
+    if (!packed && text.includes(".")) {
+      packed = text.replace(/^d=/i, "").replace(/\s+/g, "");
+    }
+
+    return packed ? { packed, book, dash } : null;
+  }
+
+  async function restoreFromPastedLink(raw) {
+    const extracted = extractBackupFromText(raw);
+    if (!extracted) {
+      showToast("Paste the Chrome backup link or exported JSON");
+      return false;
+    }
+    if (extracted.payload) {
+      if (expenseCount(extracted.payload) === 0) {
+        showToast("That JSON has no expenses");
+        return false;
+      }
+      return applyRestoredPayload(extracted.payload, {
+        book: extracted.payload.bookId || "",
+        dash: extracted.payload.dashboard || "",
+      });
+    }
+    const payload = await decompressPayload(extracted.packed);
+    if (!payload || expenseCount(payload) === 0) {
+      showToast("Could not read that backup — use Export/Import file instead");
+      return false;
+    }
+    return applyRestoredPayload(payload, {
+      book: extracted.book || payload.bookId || "",
+      dash: extracted.dash || payload.dashboard || "",
+    });
+  }
+
+  async function exportDaybookFile() {
+    persistLocal();
+    const payload = exportPayload();
+    const json = `${JSON.stringify(payload, null, 2)}\n`;
+    const filename = `daybook-${payload.dashboard || activeDash}-${payload.bookId || "backup"}.json`;
+    const file = new File([json], filename, { type: "application/json" });
+
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: "Daybook backup",
+          text: "Daybook expense backup file",
+        });
+        showToast("Share/save this file, then Import it on the Home Screen icon");
+        if (isIOS) openModal("iosHome");
+        return true;
+      } catch (err) {
+        if (err && err.name === "AbortError") return false;
+      }
+    }
+
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Daybook file downloaded — Import it on the Home Screen icon");
+    if (isIOS) openModal("iosHome");
+    return true;
+  }
+
+  async function importDaybookFile(file) {
+    if (!file) return false;
+    try {
+      const text = await file.text();
+      const extracted = extractBackupFromText(text);
+      if (extracted?.payload) {
+        return applyRestoredPayload(extracted.payload, {
+          book: extracted.payload.bookId || "",
+          dash: extracted.payload.dashboard || "",
+        });
+      }
+      if (extracted?.packed) {
+        const payload = await decompressPayload(extracted.packed);
+        if (payload) {
+          return applyRestoredPayload(payload, {
+            book: extracted.book || payload.bookId || "",
+            dash: extracted.dash || payload.dashboard || "",
+          });
+        }
+      }
+      showToast("That file is not a Daybook backup");
+      return false;
+    } catch {
+      showToast("Could not read that file");
+      return false;
+    }
+  }
+
+  async function restoreFromClipboard() {
+    try {
+      const text = await navigator.clipboard.readText();
+      return restoreFromPastedLink(text);
+    } catch {
+      showToast("Clipboard blocked — paste into the box, then tap Restore");
+      els.restorePasteInput?.focus();
+      return false;
+    }
+  }
+
   async function prepareHomescreenIcon() {
+    // On iPhone the reliable bridge is a shared JSON file, not Add to Home Screen URL.
+    if (isIOS) return exportDaybookFile();
     persistLocal();
     const link = await homescreenLink();
     history.replaceState(null, "", link);
@@ -824,54 +1012,8 @@
     } catch {
       // ignore
     }
-    if (isIOS) {
-      openModal("iosHome");
-      showToast("Backup link copied — open it in Safari, then Add to Home Screen");
-    } else {
-      showToast("URL ready — now tap browser menu → Add to Home Screen");
-    }
+    showToast("URL ready — now tap browser menu → Add to Home Screen");
     return link;
-  }
-
-  async function restoreFromPastedLink(raw) {
-    const text = String(raw || "").trim();
-    if (!text) {
-      showToast("Paste the Chrome backup link first");
-      return false;
-    }
-    let packed = "";
-    let book = "";
-    let dash = activeDash;
-    try {
-      const url = new URL(text, location.href);
-      packed = url.searchParams.get("d") || "";
-      book = url.searchParams.get("book") || "";
-      dash = normalizeDash(url.searchParams.get("dash") || activeDash);
-      if (!packed && url.hash.startsWith("#d=")) packed = url.hash.slice(3);
-    } catch {
-      // Maybe they pasted only the d= token.
-      if (text.includes(".")) packed = text.replace(/^d=/i, "");
-    }
-    if (!packed) {
-      showToast("That link has no backup data — copy again from Chrome");
-      return false;
-    }
-    const payload = await decompressPayload(packed);
-    if (!payload || expenseCount(payload) === 0) {
-      showToast("Could not read that backup link — copy it again from Chrome");
-      return false;
-    }
-    activeDash = dash;
-    state = normalizeState(payload, dash);
-    if (book && book !== "local") state.bookId = book;
-    ensureBookId();
-    persistLocal({ allowEmpty: false });
-    await updateAddressBar({ preferHomescreen: true });
-    await updateDynamicManifest({ forcePayload: true });
-    renderAll();
-    closeModal("iosHome");
-    showToast(`Restored ${state.expenses.length} expenses on Home Screen`);
-    return true;
   }
 
   async function copySyncLink() {
@@ -1883,6 +2025,7 @@
     renderToday();
     renderCharts();
     renderHistory();
+    syncRestorePanel();
   }
 
   function readBackupSnapshot(dashId, bookId = "") {
@@ -2221,7 +2364,18 @@
   els.showSummaryBtn.addEventListener("click", () => showDailySummary({ force: true }));
   els.copySyncBtn?.addEventListener("click", () => copySyncLink());
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
+  els.settingsExportBtn?.addEventListener("click", () => exportDaybookFile());
   els.prepareHomeBtn?.addEventListener("click", () => prepareHomescreenIcon());
+  els.exportFileBtn?.addEventListener("click", () => exportDaybookFile());
+  els.importFileInput?.addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    await importDaybookFile(file);
+    event.target.value = "";
+  });
+  els.clipboardRestoreBtn?.addEventListener("click", () => restoreFromClipboard());
+  els.restorePasteBtn?.addEventListener("click", () => {
+    restoreFromPastedLink(els.restorePasteInput?.value || "");
+  });
   els.iosRestoreBtn?.addEventListener("click", () => {
     restoreFromPastedLink(els.iosPasteInput?.value || "");
   });
@@ -2388,6 +2542,7 @@
     await updateAddressBar();
     await updateDynamicManifest();
     renderAll();
+    syncRestorePanel();
     booting = false;
     if (fromHomescreen && expenseCount(state) > 0) {
       showToast(`Home Screen restored · ${state.expenses.length} expenses`);
@@ -2396,6 +2551,7 @@
     // Push latest local snapshot to cloud so other opens can fetch it.
     queueCloudMirror();
     syncIosBanner();
+    if (els.syncBanner) els.syncBanner.hidden = false;
 
     const initKey = `${storageKey()}.initialized`;
     const hasData =
@@ -2403,11 +2559,6 @@
       !!state.name ||
       (state.budget > 0 && state.updatedAt > 0 && localStorage.getItem(initKey));
     const isFirstRun = !localStorage.getItem(initKey) && !hasData;
-
-    // Empty iPhone Home Screen icon: offer paste-restore from the Chrome link.
-    if (isIOS && isStandalone && expenseCount(state) === 0) {
-      setTimeout(() => openModal("iosHome"), 350);
-    }
 
     // If INR is empty but Kuwait still has expenses, tip the user to switch tabs.
     if (activeDash === "inr" && expenseCount(state) === 0) {
@@ -2422,11 +2573,14 @@
       }
     }
 
-    if (isFirstRun) {
+    if (isFirstRun && expenseCount(state) === 0 && !(isIOS && isStandalone)) {
       state.budget = readBudget(state.budget, dashConfig().defaultBudget);
       await saveState({ quiet: true });
       setTimeout(openSettings, 250);
-      showToast("Set your budget, then tap Copy backup link after each save");
+      showToast("Set your budget, then export your Daybook file after saving");
+    } else if (isIOS && isStandalone && expenseCount(state) === 0) {
+      showToast("Import the Daybook file you exported from Chrome");
+      setTimeout(() => openModal("iosHome"), 400);
     } else {
       maybeShowDailyPopup();
       if (state.expenses.length) {
@@ -2434,7 +2588,7 @@
           `${dashConfig().label} restored · ${state.expenses.length} expenses · budget ${formatMoney(state.budget)}`
         );
       } else {
-        showToast("Empty month — add expenses, then copy your backup link");
+        showToast("Empty month — add expenses, then export your Daybook file");
       }
     }
   }

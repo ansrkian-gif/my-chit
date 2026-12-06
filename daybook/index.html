@@ -271,6 +271,28 @@
   </header>
 
   <main class="shell">
+    <section class="panel restore-panel" id="restorePanel" hidden>
+      <div class="panel-head">
+        <h2 id="restoreTitle">Restore December data</h2>
+        <p id="restoreHelp">
+          iPhone Home Screen cannot see Chrome data. Export a file in Chrome, then import it here.
+        </p>
+      </div>
+      <div class="restore-actions">
+        <button type="button" class="primary-btn" id="exportFileBtn">Export Daybook file</button>
+        <label class="primary-btn file-btn">
+          Import Daybook file
+          <input id="importFileInput" type="file" accept="application/json,.json,text/plain" hidden />
+        </label>
+        <button type="button" class="ghost-btn" id="clipboardRestoreBtn">Paste backup from clipboard</button>
+      </div>
+      <label class="field">
+        <span>Or paste Chrome backup link</span>
+        <textarea id="restorePasteInput" rows="3" placeholder="Paste full backup link or daybook JSON here"></textarea>
+      </label>
+      <button type="button" class="ghost-btn" id="restorePasteBtn">Restore pasted data</button>
+    </section>
+
     <section class="hero" aria-labelledby="heroTitle">
       <p class="eyebrow" id="monthLabel">This month</p>
       <h1 class="hero-title" id="heroTitle">Daybook · Kuwait</h1>
@@ -492,6 +514,7 @@
           <p class="sync-help">After you save expenses, copy this link and keep it in WhatsApp (Saved Messages). It carries your latest Daybook. Home Screen shortcuts should be added from the open app page; this long link is your restore key if anything is lost.</p>
           <input id="syncLinkInput" type="text" readonly />
           <button type="button" class="ghost-btn" id="copySyncBtn">Copy backup link</button>
+          <button type="button" class="ghost-btn" id="settingsExportBtn">Export Daybook file</button>
           <p class="sync-status" id="syncStatus">Cloud backup: checking…</p>
         </div>
         <label class="field">
@@ -504,10 +527,10 @@
   </div>
 
   <div class="sync-banner" id="syncBanner" hidden>
-    <p>iPhone Home Screen cannot read Chrome data. Tap Prepare, then follow the Safari steps.</p>
-    <p data-ios-help hidden>1) Prepare 2) Open copied link in Safari 3) Share → Add to Home Screen 4) Delete old icon</p>
+    <p>iPhone: Export Daybook file in Chrome, open the Home Screen icon, then Import that file.</p>
+    <p data-ios-help hidden>Chrome → Export Daybook file → Share/Save → Home Screen icon → Import Daybook file</p>
     <div class="sync-banner-actions">
-      <button type="button" class="primary-btn" id="prepareHomeBtn">Prepare Home Screen</button>
+      <button type="button" class="primary-btn" id="prepareHomeBtn">Export Daybook file</button>
       <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy backup link</button>
     </div>
   </div>
@@ -515,24 +538,23 @@
   <div class="modal-root" id="iosHomeModal" hidden>
     <div class="modal-backdrop" data-close="iosHome"></div>
     <div class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="iosHomeTitle">
-      <h2 id="iosHomeTitle">iPhone Home Screen setup</h2>
+      <h2 id="iosHomeTitle">Move data to Home Screen</h2>
       <p class="modal-lead">
-        On iPhone, the Home Screen app has its own storage. Chrome expenses are not copied automatically.
+        iPhone keeps Chrome and Home Screen data in separate boxes. Use a Daybook file to copy December across.
       </p>
       <ol class="ios-steps">
-        <li>In Chrome, tap <strong>Prepare Home Screen</strong> (link is copied).</li>
-        <li>Open <strong>Safari</strong> and paste that link, then open it.</li>
-        <li>Tap Share → <strong>Add to Home Screen</strong>.</li>
-        <li>Delete the old Daybook icon.</li>
+        <li>In <strong>Chrome</strong>, tap <strong>Export Daybook file</strong> and save/share the file.</li>
+        <li>Open the <strong>Home Screen</strong> Daybook icon.</li>
+        <li>Tap <strong>Import Daybook file</strong> and choose that file.</li>
       </ol>
-      <p class="modal-lead">Already opened the empty Home Screen icon? Paste the Chrome backup link here:</p>
+      <p class="modal-lead">Or paste the Chrome backup link / JSON below:</p>
       <label class="field">
-        <span>Chrome backup link</span>
-        <textarea id="iosPasteInput" rows="4" placeholder="Paste the full Daybook backup link from Chrome"></textarea>
+        <span>Backup link or JSON</span>
+        <textarea id="iosPasteInput" rows="4" placeholder="Paste backup link or exported JSON"></textarea>
       </label>
       <div class="edit-actions">
         <button type="button" class="ghost-btn" data-close="iosHome">Close</button>
-        <button type="button" class="primary-btn" id="iosRestoreBtn">Restore on this icon</button>
+        <button type="button" class="primary-btn" id="iosRestoreBtn">Restore pasted data</button>
       </div>
     </div>
   </div>
