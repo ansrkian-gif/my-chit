@@ -1,7 +1,4 @@
 {
-  "syncApis": [
-    "https://prepaid-cold-investigate-scotia.trycloudflare.com",
-    "https://studio-outsourcing-venture-advised.trycloudflare.com"
-  ],
-  "note": "Daybook loads this file to find live cloud backup endpoints."
+  "syncApis": [],
+  "note": "Live tunnel sync endpoints are optional. Daybook restores from local backup, packed backup links (?d=), and GitHub daybook-data cloud files."
 }

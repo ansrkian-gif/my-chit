@@ -15,9 +15,8 @@
     `https://raw.githubusercontent.com/ansrkian-gif/my-chit/${CLOUD_BRANCH}/daybook/cloud`;
   // Live sync endpoints are also listed in sync-config.json so they can be
   // updated without waiting on a full app.js cache refresh.
-  const DEFAULT_SYNC_APIS = [
-    "https://studio-outsourcing-venture-advised.trycloudflare.com",
-  ];
+  // Optional live write endpoints. Reads also use GitHub daybook-data files.
+  const DEFAULT_SYNC_APIS = [];
   const REPO_API = "https://api.github.com/repos/ansrkian-gif/my-chit";
   let syncApis = DEFAULT_SYNC_APIS.slice();
 
@@ -195,6 +194,13 @@
     return dash.id === "kwd";
   }
 
+  function readBudget(value, fallback) {
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) return n;
+    const fb = Number(fallback);
+    return Number.isFinite(fb) && fb > 0 ? fb : 0;
+  }
+
   function normalizeState(parsed, id = activeDash) {
     const dash = dashConfig(id);
     const base = defaultState(id);
@@ -205,7 +211,8 @@
       currency: dash.currency,
       expenses: cloneExpenses(parsed?.expenses),
       updatedAt: Number(parsed?.updatedAt || 0),
-      budget: Number(parsed?.budget ?? dash.defaultBudget),
+      // Empty/missing budget must not collapse a ledger to zero.
+      budget: readBudget(parsed?.budget, dash.defaultBudget),
       bookId: String(parsed?.bookId || ""),
     };
   }
@@ -351,13 +358,32 @@
     }
   }
 
-  function persistLocal() {
+  function persistLocal({ allowEmpty = false } = {}) {
     const payload = exportPayload();
     const dashId = normalizeDash(payload.dashboard || activeDash);
+    const existing = loadLocal(dashId);
+    // Never overwrite a rich local ledger with an empty/fresh shell.
+    if (
+      !allowEmpty &&
+      expenseCount(existing) > 0 &&
+      expenseCount(payload) === 0 &&
+      Number(existing.updatedAt || 0) >= Number(payload.updatedAt || 0)
+    ) {
+      return existing;
+    }
     localStorage.setItem(storageKey(dashId), JSON.stringify(payload));
     localStorage.setItem(bookKey(dashId), payload.bookId);
     localStorage.setItem(DASH_KEY, dashId);
     localStorage.setItem(`${storageKey(dashId)}.initialized`, "1");
+    // Durable last-known-good copy used when a truncated backup link fails.
+    try {
+      localStorage.setItem(`daybook.backup.${dashId}`, JSON.stringify(payload));
+      if (payload.bookId) {
+        localStorage.setItem(`daybook.backup.book.${payload.bookId}`, JSON.stringify(payload));
+      }
+    } catch {
+      // ignore quota
+    }
     // Keep legacy keys pointed at Kuwait so older shortcuts still open KWD data.
     if (dashId === "kwd") {
       localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(payload));
@@ -369,6 +395,8 @@
     }
     idbSet(`snapshot:${dashId}`, payload);
     idbSet(`book:${dashId}:${payload.bookId}`, payload);
+    if (payload.bookId) idbSet(`export:${payload.bookId}`, payload);
+    return payload;
   }
 
   function ensureBookId() {
@@ -448,10 +476,10 @@
         ...newerMeta,
         bookId: newerMeta.bookId || olderMeta.bookId || "",
         name: newerMeta.name || olderMeta.name || "",
-        budget:
-          Number(newerMeta.budget || 0) > 0
-            ? newerMeta.budget
-            : olderMeta.budget,
+        budget: readBudget(
+          newerMeta.budget,
+          readBudget(olderMeta.budget, dashConfig(dashId).defaultBudget)
+        ),
         lastSummaryDate: newerMeta.lastSummaryDate || olderMeta.lastSummaryDate || "",
         expenses: mergeExpenses(left.expenses, right.expenses),
         updatedAt: Math.max(
@@ -619,16 +647,31 @@
 
   async function decompressPayload(token) {
     if (!token) return null;
-    const [kind, data] = token.split(".");
+    const cleaned = String(token).trim();
+    // Messengers sometimes append junk or truncate mid-token.
+    if (cleaned.length < 8) return null;
+    const dot = cleaned.indexOf(".");
+    const kind = dot > 0 ? cleaned.slice(0, dot) : "";
+    const data = dot > 0 ? cleaned.slice(dot + 1) : cleaned;
     if (!data) return null;
-    const bytes = base64UrlToBytes(data);
-    if (kind === "j") {
-      return JSON.parse(new TextDecoder().decode(bytes));
-    }
-    if (kind === "g" && globalThis.DecompressionStream) {
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-      const text = await new Response(stream).text();
-      return JSON.parse(text);
+    try {
+      const bytes = base64UrlToBytes(data);
+      if (kind === "j" || !kind) {
+        try {
+          return JSON.parse(new TextDecoder().decode(bytes));
+        } catch {
+          if (kind === "j") return null;
+        }
+      }
+      if ((kind === "g" || !kind) && globalThis.DecompressionStream) {
+        const stream = new Blob([bytes])
+          .stream()
+          .pipeThrough(new DecompressionStream("gzip"));
+        const text = await new Response(stream).text();
+        return JSON.parse(text);
+      }
+    } catch {
+      return null;
     }
     return null;
   }
@@ -666,16 +709,17 @@
   }
 
   async function copySyncLink() {
+    persistLocal();
     const link = await updateAddressBar();
     try {
       await navigator.clipboard.writeText(link);
-      showToast("Backup link copied — keep it in WhatsApp");
+      showToast("Full backup link copied — open this exact link to restore");
     } catch {
       if (els.syncLinkInput) {
         els.syncLinkInput.focus();
         els.syncLinkInput.select();
       }
-      showToast("Copy the backup link from the box");
+      showToast("Select and copy the full backup link from the box");
     }
   }
 
@@ -714,10 +758,14 @@
 
     const beforeCount = localCount;
     const beforeUpdated = Number(state.updatedAt || 0);
+    const beforeBudget = Number(state.budget || 0);
     const merged = mergeLedgers(state, incoming, targetDash);
     const otherBook = bookIdForDash(otherDash(targetDash));
     let nextBook = state.bookId || "";
-    if (payloadMatchesDash(payload, targetDash) && incoming.bookId) {
+    if (
+      incoming.bookId &&
+      (force || payloadMatchesDash(payload, targetDash) || localCount === 0)
+    ) {
       nextBook = incoming.bookId;
     }
     if (otherBook && nextBook === otherBook) {
@@ -728,13 +776,18 @@
       dashboard: targetDash,
       currency: dashConfig(targetDash).currency,
       bookId: nextBook,
+      budget: readBudget(
+        merged.budget,
+        readBudget(beforeBudget, dashConfig(targetDash).defaultBudget)
+      ),
     };
     ensureBookId();
-    persistLocal();
+    persistLocal({ allowEmpty: force && incomingCount === 0 && localCount === 0 });
     return (
       force ||
       expenseCount(state) !== beforeCount ||
-      Number(state.updatedAt || 0) !== beforeUpdated
+      Number(state.updatedAt || 0) !== beforeUpdated ||
+      Number(state.budget || 0) !== beforeBudget
     );
   }
 
@@ -1625,6 +1678,24 @@
     renderHistory();
   }
 
+  function readBackupSnapshot(dashId, bookId = "") {
+    try {
+      const byDash = localStorage.getItem(`daybook.backup.${dashId}`);
+      if (byDash) return normalizeState(JSON.parse(byDash), dashId);
+    } catch {
+      // ignore
+    }
+    if (bookId) {
+      try {
+        const byBook = localStorage.getItem(`daybook.backup.book.${bookId}`);
+        if (byBook) return normalizeState(JSON.parse(byBook), dashId);
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  }
+
   async function loadDashboardLedger(id, { bookFromUrl = "", packed = "" } = {}) {
     const dashId = normalizeDash(id);
     activeDash = dashId;
@@ -1632,6 +1703,8 @@
     repairSharedBooks();
 
     const local = loadLocal(dashId);
+    const priorCount = expenseCount(local);
+    const priorBudget = Number(local.budget || 0);
     const idbSnap = normalizeState(await idbGet(`snapshot:${dashId}`), dashId);
     const legacySnap =
       dashId === "kwd" ? normalizeState(await idbGet("snapshot"), dashId) : null;
@@ -1644,20 +1717,28 @@
         legacyLocal = null;
       }
     }
+    const localBackup = readBackupSnapshot(dashId, bookFromUrl);
 
     let best =
       pickNewer(
-        pickNewer(pickNewer(local, idbSnap), legacySnap),
-        legacyLocal
+        pickNewer(
+          pickNewer(pickNewer(local, idbSnap), legacySnap),
+          legacyLocal
+        ),
+        localBackup
       ) || defaultState(dashId);
 
     const ownedBook = bookIdForDash(dashId);
     const foreignBook = bookIdForDash(otherDash(dashId));
-    // Only honor ?book= when it belongs to this dashboard (or is still unclaimed).
+    // Honor ?book= whenever this dashboard is empty, the ids match, or a
+    // packed backup payload is present. Never steal the other dashboard's book.
     const urlBookOk =
-      bookFromUrl &&
+      Boolean(bookFromUrl) &&
       bookFromUrl !== foreignBook &&
-      (!ownedBook || bookFromUrl === ownedBook);
+      (!ownedBook ||
+        bookFromUrl === ownedBook ||
+        expenseCount(best) === 0 ||
+        Boolean(packed));
 
     const storedBook =
       (urlBookOk ? bookFromUrl : "") ||
@@ -1665,35 +1746,66 @@
       (best.bookId && best.bookId !== foreignBook ? best.bookId : "") ||
       "";
     if (storedBook) best.bookId = storedBook;
-    else best.bookId = "";
+    else if (!(best.bookId && best.bookId !== foreignBook)) best.bookId = "";
 
-    if (best.bookId) {
+    const candidateBooks = [
+      storedBook,
+      bookFromUrl,
+      ownedBook,
+      best.bookId,
+      dashId === "kwd" ? "2b1d159a02e1" : "",
+    ].filter((id, index, all) => id && id !== foreignBook && all.indexOf(id) === index);
+
+    for (const candidate of candidateBooks) {
       const scoped = normalizeState(
-        await idbGet(`book:${dashId}:${best.bookId}`),
+        await idbGet(`book:${dashId}:${candidate}`),
         dashId
       );
       const legacyBook =
         dashId === "kwd"
-          ? normalizeState(await idbGet(`book:${best.bookId}`), dashId)
+          ? normalizeState(await idbGet(`book:${candidate}`), dashId)
           : null;
-      best = pickNewer(pickNewer(best, scoped), legacyBook) || best;
+      const exported = normalizeState(await idbGet(`export:${candidate}`), dashId);
+      const backup = readBackupSnapshot(dashId, candidate);
+      best =
+        pickNewer(
+          pickNewer(pickNewer(pickNewer(best, scoped), legacyBook), exported),
+          backup
+        ) || best;
     }
 
     state = normalizeState(best, dashId);
 
+    let packedOk = false;
     if (packed) {
       try {
         const payload = await decompressPayload(packed);
-        if (payload) applyPayload(payload, { force: false, dashId });
+        if (payload) {
+          packedOk = applyPayload(payload, {
+            force: expenseCount(state) === 0,
+            dashId,
+          });
+        }
       } catch {
-        // ignore bad packed payloads
+        packedOk = false;
+      }
+      if (!packedOk && expenseCount(state) === 0) {
+        showToast("Backup link looked truncated — restoring from this device");
       }
     }
 
-    if (state.bookId) {
+    // Always try the URL book and the active book against cloud / backups.
+    for (const candidate of candidateBooks) {
+      if (!candidate) continue;
       try {
-        const remote = await loadFromGithub(state.bookId, dashId);
-        if (remote) applyPayload(remote, { force: false, dashId });
+        const remote = await loadFromGithub(candidate, dashId);
+        if (remote) {
+          if (!state.bookId || expenseCount(state) === 0) state.bookId = candidate;
+          applyPayload(remote, {
+            force: expenseCount(state) === 0,
+            dashId,
+          });
+        }
       } catch {
         // ignore offline / missing remote
       }
@@ -1701,18 +1813,14 @@
 
     // Last-chance restore: known Kuwait book in cloud if this device went blank.
     if (dashId === "kwd" && expenseCount(state) === 0) {
-      const fallbackBook =
-        state.bookId ||
-        (urlBookOk ? bookFromUrl : "") ||
-        localStorage.getItem(bookKey("kwd")) ||
-        localStorage.getItem(LEGACY_BOOK_KEY) ||
-        "";
-      if (fallbackBook && fallbackBook !== bookIdForDash("inr")) {
+      for (const fallbackBook of ["2b1d159a02e1", "051a12d91711"]) {
+        if (fallbackBook === bookIdForDash("inr")) continue;
         try {
           const remote = await loadFromGithub(fallbackBook, "kwd");
           if (remote && expenseCount(remote) > 0) {
             state.bookId = fallbackBook;
-            applyPayload(remote, { force: false, dashId: "kwd" });
+            applyPayload(remote, { force: true, dashId: "kwd" });
+            break;
           }
         } catch {
           // ignore
@@ -1720,10 +1828,19 @@
       }
     }
 
+    // If restore somehow emptied a previously rich local ledger, put it back.
+    if (expenseCount(state) === 0 && priorCount > 0) {
+      state = normalizeState(local, dashId);
+    }
+    state.budget = readBudget(
+      state.budget,
+      readBudget(priorBudget, dashConfig(dashId).defaultBudget)
+    );
+
     ensureBookId();
     state.currency = dashConfig(dashId).currency;
     state.dashboard = dashId;
-    persistLocal();
+    persistLocal({ allowEmpty: expenseCount(state) === 0 && priorCount === 0 });
   }
 
   async function switchDashboard(nextId) {
@@ -1770,7 +1887,7 @@
 
   function openSettings() {
     const dash = dashConfig();
-    els.budgetInput.value = String(state.budget);
+    els.budgetInput.value = String(readBudget(state.budget, dash.defaultBudget));
     if (els.currencyInput) els.currencyInput.value = `${dash.currency} — ${dash.label}`;
     els.settingsCurrencyPrefix.textContent = dash.currency;
     els.nameInput.value = state.name;
@@ -1903,8 +2020,8 @@
   els.settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const budget = Number(els.budgetInput.value);
-    if (!Number.isFinite(budget) || budget < 0) {
-      showToast("Enter a valid budget");
+    if (!Number.isFinite(budget) || budget <= 0) {
+      showToast("Enter a budget greater than zero");
       return;
     }
     const wasFirstSetup = !state.lastSummaryDate;
@@ -1994,14 +2111,18 @@
     }
 
     if (isFirstRun) {
+      state.budget = readBudget(state.budget, dashConfig().defaultBudget);
       await saveState({ quiet: true });
       setTimeout(openSettings, 250);
+      showToast("Set your budget, then tap Copy backup link after each save");
     } else {
       maybeShowDailyPopup();
       if (state.expenses.length) {
-        showToast(`${dashConfig().label} Daybook is ready`);
+        showToast(
+          `${dashConfig().label} restored · ${state.expenses.length} expenses · budget ${formatMoney(state.budget)}`
+        );
       } else {
-        showToast("Ready for December — save, then copy your backup link");
+        showToast("Empty month — add expenses, then copy your backup link");
       }
     }
   }

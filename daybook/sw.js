@@ -1,4 +1,4 @@
-const CACHE = "daybook-v16";
+const CACHE = "daybook-v17";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
 
