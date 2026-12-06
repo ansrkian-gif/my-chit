@@ -167,6 +167,7 @@
     exportFileBtn: document.getElementById("exportFileBtn"),
     importFileBtn: document.getElementById("importFileBtn"),
     topImportBtn: document.getElementById("topImportBtn"),
+    dismissRestoreBtn: document.getElementById("dismissRestoreBtn"),
     importFileInput: document.getElementById("importFileInput"),
     clipboardRestoreBtn: document.getElementById("clipboardRestoreBtn"),
     restorePasteInput: document.getElementById("restorePasteInput"),
@@ -822,8 +823,29 @@
 
   function syncRestorePanel() {
     const empty = expenseCount(state) === 0;
-    if (els.restorePanel) els.restorePanel.hidden = !empty;
-    if (els.topImportBtn) els.topImportBtn.hidden = !empty;
+    const iosHome = isIOS && isStandalone;
+    if (iosHome && empty) {
+      localStorage.removeItem("daybook.restoreDismissed");
+    }
+    const dismissed = localStorage.getItem("daybook.restoreDismissed") === "1";
+    // iPhone Home Screen used to hide Import as soon as any cloud/old
+    // expenses loaded. Keep Import available until the user hides it.
+    if (els.restorePanel) {
+      if (iosHome) {
+        els.restorePanel.hidden = dismissed && !empty;
+      } else {
+        els.restorePanel.hidden = !empty;
+      }
+    }
+    if (els.topImportBtn) {
+      // Always keep a one-tap Import on iPhone Home Screen.
+      els.topImportBtn.hidden = iosHome ? false : !empty;
+    }
+  }
+
+  function dismissRestorePanel() {
+    localStorage.setItem("daybook.restoreDismissed", "1");
+    syncRestorePanel();
   }
 
   function openImportPicker() {
@@ -855,6 +877,7 @@
     ensureBookId();
     state.updatedAt = Math.max(Number(state.updatedAt || 0), Date.now());
     persistLocal({ allowEmpty: false });
+    localStorage.setItem("daybook.restoreDismissed", "1");
     await updateAddressBar({ preferHomescreen: true });
     await updateDynamicManifest({ forcePayload: true });
     renderAll();
@@ -2385,6 +2408,7 @@
   els.exportFileBtn?.addEventListener("click", () => exportDaybookFile());
   els.importFileBtn?.addEventListener("click", () => openImportPicker());
   els.topImportBtn?.addEventListener("click", () => openImportPicker());
+  els.dismissRestoreBtn?.addEventListener("click", () => dismissRestorePanel());
   els.importFileInput?.addEventListener("change", async (event) => {
     const file = event.target.files && event.target.files[0];
     await importDaybookFile(file);
@@ -2641,7 +2665,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=22", { updateViaCache: "none" })
+      .register("./sw.js?v=23", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(

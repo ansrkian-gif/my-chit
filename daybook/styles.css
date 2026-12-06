@@ -646,6 +646,13 @@ body.modal-open .toast {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
 }
 
+.restore-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
 .restore-panel[hidden] {
   display: none !important;
 }
