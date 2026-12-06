@@ -1,4 +1,4 @@
-const CACHE = "daybook-v19";
+const CACHE = "daybook-v20";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
 const SNAP_KWD_URL = "./daybook-snap-kwd.json";
@@ -164,7 +164,9 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         const remembered = await rememberedLaunch();
         const target = normalizeAppUrl(url);
-        const bare = !target.searchParams.get("book");
+        const hasPacked = Boolean(target.searchParams.get("d") || (target.hash || "").startsWith("#d="));
+        const bare = !target.searchParams.get("book") && !hasPacked;
+        // Never strip a packed backup payload — iPhone Home Screen depends on it.
         if (bare && remembered.bookId) {
           target.searchParams.set("book", remembered.bookId);
           target.searchParams.set("dash", remembered.dash || "kwd");
@@ -178,7 +180,12 @@ self.addEventListener("fetch", (event) => {
           const shell = await fetch(shellUrl, { cache: "no-store" });
           let html = await shell.text();
           html = injectBootstrap(html, remembered);
-          if (bare && remembered.bookId && target.toString() !== url.toString()) {
+          if (
+            bare &&
+            !hasPacked &&
+            remembered.bookId &&
+            target.toString() !== url.toString()
+          ) {
             // Set bootstrap, then move to the canonical book URL in-page so
             // sessionStorage survives (unlike a 302 redirect response).
             const jump = `<script>location.replace(${JSON.stringify(target.toString())});</script>`;
@@ -193,7 +200,7 @@ self.addEventListener("fetch", (event) => {
             },
           });
         } catch {
-          if (bare && remembered.bookId) {
+          if (bare && !hasPacked && remembered.bookId) {
             return Response.redirect(target.toString(), 302);
           }
           return fetch(request);

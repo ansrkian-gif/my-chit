@@ -21,6 +21,9 @@
       var params = new URLSearchParams(location.search);
       var book = params.get("book") || "";
       var dash = (params.get("dash") || "").toLowerCase();
+      var packed = params.get("d") || (location.hash.indexOf("#d=") === 0 ? location.hash.slice(3) : "");
+      // iPhone Home Screen restore depends on keeping ?d= intact.
+      if (packed) return;
       var cookiePath = path.replace(/\/index\.html$/, "/");
       if (!cookiePath.endsWith("/")) cookiePath += "/";
       function readCookie(name) {
@@ -501,10 +504,36 @@
   </div>
 
   <div class="sync-banner" id="syncBanner" hidden>
-    <p>To fix the Home Screen icon: tap Prepare, then browser menu → Add to Home Screen (replace the old icon).</p>
+    <p>iPhone Home Screen cannot read Chrome data. Tap Prepare, then follow the Safari steps.</p>
+    <p data-ios-help hidden>1) Prepare 2) Open copied link in Safari 3) Share → Add to Home Screen 4) Delete old icon</p>
     <div class="sync-banner-actions">
       <button type="button" class="primary-btn" id="prepareHomeBtn">Prepare Home Screen</button>
       <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy backup link</button>
+    </div>
+  </div>
+
+  <div class="modal-root" id="iosHomeModal" hidden>
+    <div class="modal-backdrop" data-close="iosHome"></div>
+    <div class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="iosHomeTitle">
+      <h2 id="iosHomeTitle">iPhone Home Screen setup</h2>
+      <p class="modal-lead">
+        On iPhone, the Home Screen app has its own storage. Chrome expenses are not copied automatically.
+      </p>
+      <ol class="ios-steps">
+        <li>In Chrome, tap <strong>Prepare Home Screen</strong> (link is copied).</li>
+        <li>Open <strong>Safari</strong> and paste that link, then open it.</li>
+        <li>Tap Share → <strong>Add to Home Screen</strong>.</li>
+        <li>Delete the old Daybook icon.</li>
+      </ol>
+      <p class="modal-lead">Already opened the empty Home Screen icon? Paste the Chrome backup link here:</p>
+      <label class="field">
+        <span>Chrome backup link</span>
+        <textarea id="iosPasteInput" rows="4" placeholder="Paste the full Daybook backup link from Chrome"></textarea>
+      </label>
+      <div class="edit-actions">
+        <button type="button" class="ghost-btn" data-close="iosHome">Close</button>
+        <button type="button" class="primary-btn" id="iosRestoreBtn">Restore on this icon</button>
+      </div>
     </div>
   </div>
 

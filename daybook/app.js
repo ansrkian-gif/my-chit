@@ -162,6 +162,9 @@
     syncBanner: document.getElementById("syncBanner"),
     bannerCopyBtn: document.getElementById("bannerCopyBtn"),
     prepareHomeBtn: document.getElementById("prepareHomeBtn"),
+    iosHomeModal: document.getElementById("iosHomeModal"),
+    iosPasteInput: document.getElementById("iosPasteInput"),
+    iosRestoreBtn: document.getElementById("iosRestoreBtn"),
     syncStatus: document.getElementById("syncStatus"),
     toast: document.getElementById("toast"),
   };
@@ -626,6 +629,56 @@
     };
   }
 
+  function compactPayload(payload) {
+    const full = payload || exportPayload();
+    return {
+      v: 1,
+      b: full.bookId || "",
+      d: full.dashboard === "inr" ? "inr" : "kwd",
+      u: Number(full.budget || 0),
+      c: full.currency || "",
+      n: full.name || "",
+      s: full.lastSummaryDate || "",
+      t: Number(full.updatedAt || 0),
+      e: (full.expenses || []).map((x) => [
+        x.id || "",
+        Number(x.amount || 0),
+        x.category || "Other",
+        x.note || "",
+        x.date || "",
+        x.payBy === "online" ? 1 : 0,
+        x.cardType === "credit" ? 2 : x.cardType === "debit" ? 1 : 0,
+        Number(x.createdAt || 0),
+      ]),
+    };
+  }
+
+  function expandCompactPayload(compact) {
+    if (!compact || typeof compact !== "object") return null;
+    if (!Array.isArray(compact.e) && !compact.expenses) return null;
+    if (Array.isArray(compact.expenses)) return compact;
+    const dash = compact.d === "inr" ? "inr" : "kwd";
+    return {
+      bookId: compact.b || "",
+      dashboard: dash,
+      budget: Number(compact.u || 0),
+      currency: compact.c || (dash === "inr" ? "INR" : "KWD"),
+      name: compact.n || "",
+      lastSummaryDate: compact.s || "",
+      updatedAt: Number(compact.t || 0),
+      expenses: (compact.e || []).map((row) => ({
+        id: row[0] || uid(),
+        amount: Number(row[1] || 0),
+        category: row[2] || "Other",
+        note: row[3] || "",
+        date: row[4] || "",
+        payBy: row[5] === 1 ? "online" : "cash",
+        cardType: row[6] === 2 ? "credit" : row[6] === 1 ? "debit" : "",
+        createdAt: Number(row[7] || 0),
+      })),
+    };
+  }
+
   function bytesToBase64Url(bytes) {
     let binary = "";
     bytes.forEach((b) => {
@@ -643,8 +696,7 @@
     return bytes;
   }
 
-  async function compressPayload(payload) {
-    const json = JSON.stringify(payload);
+  async function compressBytes(json) {
     if (!globalThis.CompressionStream) {
       return `j.${bytesToBase64Url(new TextEncoder().encode(json))}`;
     }
@@ -653,35 +705,50 @@
     return `g.${bytesToBase64Url(new Uint8Array(buffer))}`;
   }
 
+  async function compressPayload(payload, { compact = false } = {}) {
+    const body = compact ? compactPayload(payload) : payload || exportPayload();
+    const json = JSON.stringify(body);
+    const token = await compressBytes(json);
+    return compact ? `c${token}` : token;
+  }
+
   async function decompressPayload(token) {
     if (!token) return null;
     const cleaned = String(token).trim();
     // Messengers sometimes append junk or truncate mid-token.
     if (cleaned.length < 8) return null;
-    const dot = cleaned.indexOf(".");
-    const kind = dot > 0 ? cleaned.slice(0, dot) : "";
-    const data = dot > 0 ? cleaned.slice(dot + 1) : cleaned;
+    let compact = false;
+    let raw = cleaned;
+    if (raw.startsWith("c") && (raw[1] === "g" || raw[1] === "j")) {
+      compact = true;
+      raw = raw.slice(1);
+    }
+    const dot = raw.indexOf(".");
+    const kind = dot > 0 ? raw.slice(0, dot) : "";
+    const data = dot > 0 ? raw.slice(dot + 1) : raw;
     if (!data) return null;
     try {
       const bytes = base64UrlToBytes(data);
+      let parsed = null;
       if (kind === "j" || !kind) {
         try {
-          return JSON.parse(new TextDecoder().decode(bytes));
+          parsed = JSON.parse(new TextDecoder().decode(bytes));
         } catch {
           if (kind === "j") return null;
         }
       }
-      if ((kind === "g" || !kind) && globalThis.DecompressionStream) {
+      if (!parsed && (kind === "g" || !kind) && globalThis.DecompressionStream) {
         const stream = new Blob([bytes])
           .stream()
           .pipeThrough(new DecompressionStream("gzip"));
         const text = await new Response(stream).text();
-        return JSON.parse(text);
+        parsed = JSON.parse(text);
       }
+      if (!parsed) return null;
+      return compact || parsed.v === 1 ? expandCompactPayload(parsed) : parsed;
     } catch {
       return null;
     }
-    return null;
   }
 
   function buildSyncLink(payloadToken) {
@@ -705,11 +772,20 @@
     return buildSyncLink(token);
   }
 
-  // Android/iOS Home Screen icons capture the current URL. Keep the packed
-  // ledger in the address bar when it fits so the icon does not open empty.
-  const HOME_SCREEN_URL_MAX = 3500;
+  // iPhone Home Screen apps have isolated storage from Chrome/Safari.
+  // The icon URL itself must carry a compact packed ledger.
+  const HOME_SCREEN_URL_MAX = 2200;
+  const isIOS =
+    /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone =
+    window.navigator.standalone === true ||
+    window.matchMedia("(display-mode: standalone)").matches;
 
   async function homescreenLink() {
+    const compactToken = await compressPayload(exportPayload(), { compact: true });
+    const compactUrl = buildSyncLink(compactToken);
+    if (compactUrl.length <= HOME_SCREEN_URL_MAX) return compactUrl;
     const share = await syncLink();
     if (share.length <= HOME_SCREEN_URL_MAX) return share;
     return bookOnlyLink();
@@ -721,7 +797,18 @@
     history.replaceState(null, "", shortcut);
     if (els.syncLinkInput) els.syncLinkInput.value = share;
     if (els.syncBanner) els.syncBanner.hidden = false;
+    syncIosBanner();
     return share;
+  }
+
+  function syncIosBanner() {
+    if (!els.syncBanner) return;
+    const copy = els.syncBanner.querySelector("[data-ios-help]");
+    if (!isIOS) {
+      if (copy) copy.hidden = true;
+      return;
+    }
+    if (copy) copy.hidden = false;
   }
 
   async function prepareHomescreenIcon() {
@@ -729,10 +816,62 @@
     const link = await homescreenLink();
     history.replaceState(null, "", link);
     await updateDynamicManifest({ forcePayload: true });
-    if (els.syncLinkInput) els.syncLinkInput.value = await syncLink();
+    if (els.syncLinkInput) els.syncLinkInput.value = link;
     if (els.syncBanner) els.syncBanner.hidden = false;
-    showToast("URL ready — now tap browser menu → Add to Home Screen");
+    syncIosBanner();
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      // ignore
+    }
+    if (isIOS) {
+      openModal("iosHome");
+      showToast("Backup link copied — open it in Safari, then Add to Home Screen");
+    } else {
+      showToast("URL ready — now tap browser menu → Add to Home Screen");
+    }
     return link;
+  }
+
+  async function restoreFromPastedLink(raw) {
+    const text = String(raw || "").trim();
+    if (!text) {
+      showToast("Paste the Chrome backup link first");
+      return false;
+    }
+    let packed = "";
+    let book = "";
+    let dash = activeDash;
+    try {
+      const url = new URL(text, location.href);
+      packed = url.searchParams.get("d") || "";
+      book = url.searchParams.get("book") || "";
+      dash = normalizeDash(url.searchParams.get("dash") || activeDash);
+      if (!packed && url.hash.startsWith("#d=")) packed = url.hash.slice(3);
+    } catch {
+      // Maybe they pasted only the d= token.
+      if (text.includes(".")) packed = text.replace(/^d=/i, "");
+    }
+    if (!packed) {
+      showToast("That link has no backup data — copy again from Chrome");
+      return false;
+    }
+    const payload = await decompressPayload(packed);
+    if (!payload || expenseCount(payload) === 0) {
+      showToast("Could not read that backup link — copy it again from Chrome");
+      return false;
+    }
+    activeDash = dash;
+    state = normalizeState(payload, dash);
+    if (book && book !== "local") state.bookId = book;
+    ensureBookId();
+    persistLocal({ allowEmpty: false });
+    await updateAddressBar({ preferHomescreen: true });
+    await updateDynamicManifest({ forcePayload: true });
+    renderAll();
+    closeModal("iosHome");
+    showToast(`Restored ${state.expenses.length} expenses on Home Screen`);
+    return true;
   }
 
   async function copySyncLink() {
@@ -1119,7 +1258,7 @@
       // Prefer embedding the packed ledger so Install/Add to Home Screen
       // opens with December data even in a fresh standalone storage bucket.
       try {
-        const token = await compressPayload(exportPayload());
+        const token = await compressPayload(exportPayload(), { compact: true });
         const withPayload = new URL(start);
         withPayload.searchParams.set("d", token);
         withPayload.searchParams.set("from", "homescreen");
@@ -1184,6 +1323,7 @@
   function modalEl(which) {
     if (which === "summary") return els.summaryModal;
     if (which === "edit") return els.editModal;
+    if (which === "iosHome") return els.iosHomeModal;
     return els.settingsModal;
   }
 
@@ -1191,7 +1331,8 @@
     const open =
       !els.summaryModal.hidden ||
       !els.settingsModal.hidden ||
-      (els.editModal && !els.editModal.hidden);
+      (els.editModal && !els.editModal.hidden) ||
+      (els.iosHomeModal && !els.iosHomeModal.hidden);
     document.body.classList.toggle("modal-open", open);
     document.body.style.overflow = open ? "hidden" : "";
   }
@@ -2081,6 +2222,9 @@
   els.copySyncBtn?.addEventListener("click", () => copySyncLink());
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
   els.prepareHomeBtn?.addEventListener("click", () => prepareHomescreenIcon());
+  els.iosRestoreBtn?.addEventListener("click", () => {
+    restoreFromPastedLink(els.iosPasteInput?.value || "");
+  });
   els.dashKwdBtn?.addEventListener("click", () => switchDashboard("kwd"));
   els.dashInrBtn?.addEventListener("click", () => switchDashboard("inr"));
 
@@ -2120,6 +2264,7 @@
       closeModal("summary");
       closeModal("settings");
       closeModal("edit");
+      closeModal("iosHome");
     }
   });
 
@@ -2170,7 +2315,8 @@
     const packed =
       params.get("d") ||
       (location.hash.startsWith("#d=") ? location.hash.slice(3) : "");
-    const fromHomescreen = params.get("from") === "homescreen";
+    const fromHomescreen =
+      params.get("from") === "homescreen" || isStandalone;
 
     let dashFromUrl = params.get("dash");
     if (!dashFromUrl && bookFromUrl) {
@@ -2183,23 +2329,33 @@
     if (!dashFromUrl && bootstrapped?.dashboard) dashFromUrl = bootstrapped.dashboard;
     dashFromUrl = normalizeDash(dashFromUrl || localStorage.getItem(DASH_KEY) || "kwd");
 
-    await loadDashboardLedger(dashFromUrl, {
-      bookFromUrl: bookFromUrl || bootstrapped?.bookId || "",
-      packed,
-    });
-    // Home Screen / packed URL / SW snapshot: always prefer richer restore data.
+    // iPhone Home Screen: apply packed URL data BEFORE anything else can mint
+    // an empty book into the isolated storage container.
+    let earlyPacked = null;
     if (packed) {
       try {
-        const payload = await decompressPayload(packed);
-        if (payload) {
-          applyPayload(payload, {
-            force: expenseCount(state) === 0 || fromHomescreen,
-            dashId: dashFromUrl,
-          });
+        earlyPacked = await decompressPayload(packed);
+        if (earlyPacked && expenseCount(earlyPacked) > 0) {
+          const packedDash = normalizeDash(earlyPacked.dashboard || dashFromUrl);
+          dashFromUrl = packedDash;
+          activeDash = packedDash;
+          state = normalizeState(earlyPacked, packedDash);
+          if (earlyPacked.bookId) state.bookId = earlyPacked.bookId;
+          ensureBookId();
+          persistLocal({ allowEmpty: false });
+          bookFromUrl = state.bookId || bookFromUrl;
         }
       } catch {
-        // ignore truncated payloads
+        earlyPacked = null;
       }
+    }
+
+    await loadDashboardLedger(dashFromUrl, {
+      bookFromUrl: bookFromUrl || bootstrapped?.bookId || "",
+      packed: "",
+    });
+    if (earlyPacked) {
+      applyPayload(earlyPacked, { force: true, dashId: dashFromUrl });
     }
     if (bootstrapped) {
       applyPayload(bootstrapped, {
@@ -2239,6 +2395,7 @@
 
     // Push latest local snapshot to cloud so other opens can fetch it.
     queueCloudMirror();
+    syncIosBanner();
 
     const initKey = `${storageKey()}.initialized`;
     const hasData =
@@ -2246,6 +2403,11 @@
       !!state.name ||
       (state.budget > 0 && state.updatedAt > 0 && localStorage.getItem(initKey));
     const isFirstRun = !localStorage.getItem(initKey) && !hasData;
+
+    // Empty iPhone Home Screen icon: offer paste-restore from the Chrome link.
+    if (isIOS && isStandalone && expenseCount(state) === 0) {
+      setTimeout(() => openModal("iosHome"), 350);
+    }
 
     // If INR is empty but Kuwait still has expenses, tip the user to switch tabs.
     if (activeDash === "inr" && expenseCount(state) === 0) {

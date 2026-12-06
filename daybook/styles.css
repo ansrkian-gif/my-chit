@@ -609,6 +609,27 @@ body.modal-open .toast {
   }
 }
 
+.ios-steps {
+  margin: 0 0 1rem;
+  padding-left: 1.2rem;
+  color: var(--sand);
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.92rem;
+}
+
+#iosPasteInput {
+  width: 100%;
+  min-height: 6rem;
+  resize: vertical;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(7, 19, 31, 0.65);
+  color: var(--sand);
+  padding: 0.7rem 0.8rem;
+  font: inherit;
+}
+
 .sync-box {
   display: grid;
   gap: 0.55rem;
