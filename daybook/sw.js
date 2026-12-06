@@ -1,6 +1,8 @@
-const CACHE = "daybook-v17";
+const CACHE = "daybook-v18";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
+const SNAP_KWD_URL = "./daybook-snap-kwd.json";
+const SNAP_INR_URL = "./daybook-snap-inr.json";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -20,34 +22,98 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+function jsonResponse(data) {
+  return new Response(JSON.stringify(data), {
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 self.addEventListener("message", (event) => {
   const data = event.data || {};
   if (data.type === "daybook-set-book" && data.bookId) {
     const dash = data.dash === "inr" ? "inr" : "kwd";
     event.waitUntil(
       caches.open(BOOK_CACHE).then((cache) =>
-        cache.put(
-          BOOK_KEY_URL,
-          new Response(JSON.stringify({ bookId: data.bookId, dash }), {
-            headers: { "Content-Type": "application/json" },
-          })
-        )
+        cache.put(BOOK_KEY_URL, jsonResponse({ bookId: data.bookId, dash }))
       )
+    );
+  }
+  if (data.type === "daybook-set-snapshot" && data.payload && typeof data.payload === "object") {
+    const dash = data.dash === "inr" || data.payload.dashboard === "inr" ? "inr" : "kwd";
+    const bookId = data.payload.bookId || data.bookId || "";
+    event.waitUntil(
+      caches.open(BOOK_CACHE).then(async (cache) => {
+        const snapUrl = dash === "inr" ? SNAP_INR_URL : SNAP_KWD_URL;
+        await cache.put(
+          snapUrl,
+          jsonResponse({
+            ...data.payload,
+            dashboard: dash,
+            bookId,
+            savedAt: Date.now(),
+          })
+        );
+        if (bookId) {
+          await cache.put(BOOK_KEY_URL, jsonResponse({ bookId, dash }));
+        }
+      })
     );
   }
 });
 
+async function readJson(cache, url) {
+  try {
+    const hit = await cache.match(url);
+    if (!hit) return null;
+    return await hit.json();
+  } catch {
+    return null;
+  }
+}
+
+function scoreSnap(snap) {
+  if (!snap || typeof snap !== "object") return 0;
+  const n = Array.isArray(snap.expenses) ? snap.expenses.length : 0;
+  return n * 1e12 + Number(snap.updatedAt || snap.savedAt || 0);
+}
+
 async function rememberedLaunch() {
   try {
-    const cached = await caches.open(BOOK_CACHE).then((c) => c.match(BOOK_KEY_URL));
-    if (!cached) return { bookId: "", dash: "kwd" };
-    const body = await cached.json();
+    const cache = await caches.open(BOOK_CACHE);
+    const last = (await readJson(cache, BOOK_KEY_URL)) || {};
+    const kwd = await readJson(cache, SNAP_KWD_URL);
+    const inr = await readJson(cache, SNAP_INR_URL);
+    const kwdScore = scoreSnap(kwd);
+    const inrScore = scoreSnap(inr);
+    let dash = last.dash === "inr" ? "inr" : "kwd";
+    let bookId = last.bookId || "";
+    let snapshot = null;
+
+    if (kwdScore > 0 || inrScore > 0) {
+      if (inrScore > kwdScore) {
+        dash = "inr";
+        snapshot = inr;
+      } else {
+        dash = "kwd";
+        snapshot = kwd;
+      }
+      bookId = (snapshot && snapshot.bookId) || bookId;
+    } else if (dash === "inr" && inr && inr.bookId) {
+      bookId = inr.bookId;
+      snapshot = inr;
+    } else if (kwd && kwd.bookId) {
+      dash = "kwd";
+      bookId = kwd.bookId;
+      snapshot = kwd;
+    }
+
     return {
-      bookId: body.bookId || "",
-      dash: body.dash === "inr" ? "inr" : "kwd",
+      bookId: bookId || "",
+      dash,
+      snapshot,
     };
   } catch {
-    return { bookId: "", dash: "kwd" };
+    return { bookId: "", dash: "kwd", snapshot: null };
   }
 }
 
@@ -74,8 +140,15 @@ self.addEventListener("fetch", (event) => {
         const remembered = await rememberedLaunch();
         if (remembered.bookId) {
           const next = new URL(request.url);
+          // Normalize to folder URL so cookie Path=/daybook/ always matches.
+          if (next.pathname.endsWith("/index.html")) {
+            next.pathname = next.pathname.replace(/\/index\.html$/, "/");
+          } else if (!next.pathname.endsWith("/")) {
+            next.pathname = `${next.pathname}/`;
+          }
           next.searchParams.set("book", remembered.bookId);
           next.searchParams.set("dash", remembered.dash || "kwd");
+          next.searchParams.set("from", "homescreen");
           return Response.redirect(next.toString(), 302);
         }
         return fetch(request);

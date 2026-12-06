@@ -396,18 +396,25 @@
     idbSet(`snapshot:${dashId}`, payload);
     idbSet(`book:${dashId}:${payload.bookId}`, payload);
     if (payload.bookId) idbSet(`export:${payload.bookId}`, payload);
+    if (payload.bookId && payload.bookId !== "local") {
+      rememberBookForHomescreen(payload.bookId, payload);
+    }
     return payload;
   }
 
   function ensureBookId() {
     const otherBook = bookIdForDash(otherDash());
-    if (!state.bookId || (otherBook && state.bookId === otherBook)) {
+    if (
+      !state.bookId ||
+      state.bookId === "local" ||
+      (otherBook && state.bookId === otherBook)
+    ) {
       const owned =
         localStorage.getItem(bookKey()) ||
         (activeDash === "kwd" ? localStorage.getItem(LEGACY_BOOK_KEY) : "") ||
         "";
       state.bookId =
-        owned && owned !== otherBook
+        owned && owned !== otherBook && owned !== "local"
           ? owned
           : uid().replaceAll("-", "").slice(0, 12);
     }
@@ -1023,9 +1030,39 @@
     return best;
   }
 
-  function rememberBookForHomescreen(bookId) {
-    if (!bookId) return;
+  function postToServiceWorker(message) {
+    const send = (worker) => {
+      try {
+        worker?.postMessage(message);
+      } catch {
+        // ignore
+      }
+    };
+    if (navigator.serviceWorker?.controller) {
+      send(navigator.serviceWorker.controller);
+      return;
+    }
+    if (navigator.serviceWorker) {
+      navigator.serviceWorker.ready
+        .then((reg) => send(reg.active))
+        .catch(() => {});
+    }
+  }
+
+  function rememberBookForHomescreen(bookId, payload = null) {
+    if (!bookId || bookId === "local") return;
     const dashId = activeDash;
+    // Avoid exportPayload() here — it calls ensureBookId() and would recurse.
+    const snap = payload || {
+      bookId,
+      dashboard: dashId,
+      budget: state.budget,
+      currency: dashConfig(dashId).currency,
+      name: state.name,
+      expenses: cloneExpenses(state.expenses),
+      lastSummaryDate: state.lastSummaryDate,
+      updatedAt: Number(state.updatedAt || 0),
+    };
     try {
       const path = location.pathname.replace(/\/index\.html$/, "/");
       const cookiePath = path.endsWith("/") ? path : `${path}/`;
@@ -1038,23 +1075,18 @@
     } catch {
       // ignore
     }
-    if (navigator.serviceWorker?.controller) {
-      navigator.serviceWorker.controller.postMessage({
-        type: "daybook-set-book",
-        bookId,
-        dash: dashId,
-      });
-    } else if (navigator.serviceWorker) {
-      navigator.serviceWorker.ready
-        .then((reg) =>
-          reg.active?.postMessage({
-            type: "daybook-set-book",
-            bookId,
-            dash: dashId,
-          })
-        )
-        .catch(() => {});
-    }
+    postToServiceWorker({
+      type: "daybook-set-book",
+      bookId,
+      dash: dashId,
+    });
+    // Shared with the Home Screen icon even when standalone storage differs.
+    postToServiceWorker({
+      type: "daybook-set-snapshot",
+      bookId,
+      dash: dashId,
+      payload: snap,
+    });
   }
 
   async function updateDynamicManifest() {
@@ -2056,6 +2088,37 @@
     }
   });
 
+  async function applyHomescreenBootstrap() {
+    try {
+      if (window.__daybookLaunchGate) await window.__daybookLaunchGate;
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = sessionStorage.getItem("daybook.bootstrap");
+      if (!raw) return null;
+      sessionStorage.removeItem("daybook.bootstrap");
+      const payload = JSON.parse(raw);
+      if (!payload || typeof payload !== "object") return null;
+      const dashId = normalizeDash(payload.dashboard || activeDash);
+      const normalized = normalizeState(payload, dashId);
+      // Seed standalone Home Screen storage from the Chrome/service-worker snapshot.
+      localStorage.setItem(storageKey(dashId), JSON.stringify(normalized));
+      if (normalized.bookId && normalized.bookId !== "local") {
+        localStorage.setItem(bookKey(dashId), normalized.bookId);
+      }
+      localStorage.setItem(`${storageKey(dashId)}.initialized`, "1");
+      localStorage.setItem(`daybook.backup.${dashId}`, JSON.stringify(normalized));
+      if (dashId === "kwd") {
+        localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(normalized));
+        if (normalized.bookId) localStorage.setItem(LEGACY_BOOK_KEY, normalized.bookId);
+      }
+      return normalized;
+    } catch {
+      return null;
+    }
+  }
+
   async function boot() {
     document.documentElement.style.setProperty("--ring", String(RING));
     viewDate = toISODate();
@@ -2063,13 +2126,16 @@
     if (els.viewDateInput) els.viewDateInput.value = viewDate;
 
     migrateLegacyLedger();
+    const bootstrapped = await applyHomescreenBootstrap();
     await loadSyncConfig();
 
     const params = new URLSearchParams(location.search);
-    const bookFromUrl = params.get("book") || "";
+    let bookFromUrl = params.get("book") || "";
+    if (bookFromUrl === "local") bookFromUrl = bootstrapped?.bookId || "";
     const packed =
       params.get("d") ||
       (location.hash.startsWith("#d=") ? location.hash.slice(3) : "");
+    const fromHomescreen = params.get("from") === "homescreen";
 
     let dashFromUrl = params.get("dash");
     if (!dashFromUrl && bookFromUrl) {
@@ -2079,13 +2145,26 @@
       if (bookFromUrl === inrBook && bookFromUrl !== kwdBook) dashFromUrl = "inr";
       else dashFromUrl = "kwd";
     }
+    if (!dashFromUrl && bootstrapped?.dashboard) dashFromUrl = bootstrapped.dashboard;
     dashFromUrl = normalizeDash(dashFromUrl || localStorage.getItem(DASH_KEY) || "kwd");
 
-    await loadDashboardLedger(dashFromUrl, { bookFromUrl, packed });
+    await loadDashboardLedger(dashFromUrl, {
+      bookFromUrl: bookFromUrl || bootstrapped?.bookId || "",
+      packed,
+    });
+    if (bootstrapped) {
+      applyPayload(bootstrapped, {
+        force: expenseCount(state) === 0,
+        dashId: dashFromUrl,
+      });
+    }
     await updateAddressBar();
     await updateDynamicManifest();
     renderAll();
     booting = false;
+    if (fromHomescreen && expenseCount(state) > 0) {
+      showToast(`Home Screen restored · ${state.expenses.length} expenses`);
+    }
 
     // Push latest local snapshot to cloud so other opens can fetch it.
     queueCloudMirror();

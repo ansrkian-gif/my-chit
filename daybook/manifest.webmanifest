@@ -2,7 +2,7 @@
   "name": "Daybook",
   "short_name": "Daybook",
   "description": "Track daily expenses and stay within your budget.",
-  "start_url": "./",
+  "start_url": "./?from=homescreen",
   "scope": "./",
   "display": "standalone",
   "background_color": "#07131F",

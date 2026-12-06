@@ -14,9 +14,8 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <script>
-    // Home Screen / PWA often launches ./index.html with no ?book=.
-    // Remember the book id in a cookie and bounce bare launches back to it
-    // before app.js runs, so the shortcut never opens an empty new book.
+    // Home Screen / PWA often launches ./ or ./index.html with no ?book=.
+    // Recover the richest local ledger (or service-worker snapshot) before app.js.
     (function () {
       var path = location.pathname;
       var params = new URLSearchParams(location.search);
@@ -38,6 +37,58 @@
           cookiePath +
           "; Max-Age=31536000; SameSite=Lax";
       }
+      function readLedger(dashId) {
+        try {
+          var raw =
+            localStorage.getItem("daybook.v1." + dashId) ||
+            localStorage.getItem("daybook.backup." + dashId) ||
+            (dashId === "kwd" ? localStorage.getItem("daybook.v1") : "");
+          if (!raw) return null;
+          var data = JSON.parse(raw);
+          var n = data && data.expenses && data.expenses.length ? data.expenses.length : 0;
+          var bookId =
+            (data && data.bookId) ||
+            localStorage.getItem("daybook.bookId." + dashId) ||
+            (dashId === "kwd" ? localStorage.getItem("daybook.bookId") : "") ||
+            "";
+          return {
+            dash: dashId,
+            bookId: bookId,
+            n: n,
+            score: n * 1e12 + Number((data && data.updatedAt) || 0),
+            data: data,
+          };
+        } catch (e) {
+          return null;
+        }
+      }
+      function bestLocalLedger() {
+        var kwd = readLedger("kwd");
+        var inr = readLedger("inr");
+        if (kwd && inr) return kwd.score >= inr.score ? kwd : inr;
+        return kwd || inr || null;
+      }
+      function goTo(nextDash, nextBook, snapshot) {
+        if (snapshot) {
+          try {
+            sessionStorage.setItem("daybook.bootstrap", JSON.stringify(snapshot));
+          } catch (e) {}
+        }
+        writeCookie("daybook_dash", nextDash);
+        if (nextBook) {
+          writeCookie("daybook_book", nextBook);
+          writeCookie("daybook_book_" + nextDash, nextBook);
+        }
+        var next = new URL(location.href);
+        if (next.pathname.endsWith("/index.html")) {
+          next.pathname = next.pathname.replace(/\/index\.html$/, "/");
+        }
+        next.searchParams.set("dash", nextDash);
+        if (nextBook) next.searchParams.set("book", nextBook);
+        next.searchParams.set("from", "homescreen");
+        location.replace(next.toString());
+      }
+
       if (dash === "kwd" || dash === "inr") {
         writeCookie("daybook_dash", dash);
         try {
@@ -68,6 +119,14 @@
         } catch (e) {}
         return;
       }
+
+      // Bare Home Screen launch: prefer the ledger that actually has expenses.
+      var localBest = bestLocalLedger();
+      if (localBest && (localBest.bookId || localBest.n > 0)) {
+        goTo(localBest.dash, localBest.bookId || "local", localBest.n ? localBest.data : null);
+        return;
+      }
+
       var rememberedDash =
         dash ||
         readCookie("daybook_dash") ||
@@ -85,7 +144,6 @@
           try {
             var scoped = localStorage.getItem("daybook.bookId." + rememberedDash) || "";
             if (scoped) return scoped;
-            // Legacy fallback is Kuwait-only.
             if (rememberedDash === "kwd") {
               return readCookie("daybook_book") || localStorage.getItem("daybook.bookId") || "";
             }
@@ -94,11 +152,53 @@
             return "";
           }
         })();
-      if (!remembered && rememberedDash === "kwd") return;
-      var next = new URL(location.href);
-      next.searchParams.set("dash", rememberedDash);
-      if (remembered) next.searchParams.set("book", remembered);
-      location.replace(next.toString());
+      if (remembered) {
+        goTo(rememberedDash, remembered, null);
+        return;
+      }
+
+      // Last resort: service worker snapshot shared with the Chrome tab.
+      if ("caches" in window) {
+        window.__daybookLaunchGate = caches
+          .open("daybook-book-v1")
+          .then(function (cache) {
+            return Promise.all([
+              cache.match("./daybook-last-book.json"),
+              cache.match("./daybook-snap-kwd.json"),
+              cache.match("./daybook-snap-inr.json"),
+            ]);
+          })
+          .then(function (hits) {
+            return Promise.all(
+              hits.map(function (hit) {
+                return hit ? hit.json() : null;
+              })
+            );
+          })
+          .then(function (parts) {
+            var last = parts[0] || {};
+            var kwd = parts[1];
+            var inr = parts[2];
+            function score(snap) {
+              if (!snap) return 0;
+              var n = snap.expenses && snap.expenses.length ? snap.expenses.length : 0;
+              return n * 1e12 + Number(snap.updatedAt || snap.savedAt || 0);
+            }
+            var pick = score(inr) > score(kwd) ? inr : kwd;
+            if (!pick && last.bookId) {
+              goTo(last.dash === "inr" ? "inr" : "kwd", last.bookId, null);
+              return;
+            }
+            if (pick && (pick.bookId || (pick.expenses && pick.expenses.length))) {
+              goTo(
+                pick.dashboard === "inr" ? "inr" : "kwd",
+                pick.bookId || last.bookId || "local",
+                pick
+              );
+            }
+          })
+          .catch(function () {});
+      }
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -360,7 +460,7 @@
   </div>
 
   <div class="sync-banner" id="syncBanner" hidden>
-    <p>Saved on this phone and backed up to your recovery link. Copy it to WhatsApp so you can restore anytime.</p>
+    <p>Open this Chrome link once after saving, then Add to Home Screen again so the icon keeps your December data.</p>
     <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy backup link</button>
   </div>
 
