@@ -248,10 +248,31 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=22" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
+
+  <!-- Always in the HTML (not JS-created) so a stale Home Screen still gets a path once updated. -->
+  <section class="restore-panel restore-panel-top" id="restorePanel">
+    <div class="panel-head">
+      <h2 id="restoreTitle">Import your Chrome Daybook</h2>
+      <p id="restoreHelp">
+        Home Screen starts empty on iPhone. In Chrome tap Export, then here tap Import and choose that file.
+      </p>
+    </div>
+    <div class="restore-actions">
+      <button type="button" class="primary-btn" id="importFileBtn">Import Daybook file</button>
+      <button type="button" class="ghost-btn" id="exportFileBtn">Export Daybook file</button>
+      <button type="button" class="ghost-btn" id="clipboardRestoreBtn">Paste from clipboard</button>
+    </div>
+    <input id="importFileInput" class="file-input-real" type="file" accept="application/json,.json,text/plain,text/*,*" />
+    <label class="field">
+      <span>Or paste backup link / JSON</span>
+      <textarea id="restorePasteInput" rows="3" placeholder="Paste full backup link or daybook JSON here"></textarea>
+    </label>
+    <button type="button" class="ghost-btn" id="restorePasteBtn">Restore pasted data</button>
+  </section>
 
   <header class="topbar">
     <div class="brand">
@@ -262,6 +283,7 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <button type="button" class="primary-btn topbar-import" id="topImportBtn">Import</button>
       <div class="dash-switch" role="group" aria-label="Dashboard">
         <button type="button" class="dash-btn is-active" id="dashKwdBtn" data-dash="kwd" aria-pressed="true">KWD</button>
         <button type="button" class="dash-btn" id="dashInrBtn" data-dash="inr" aria-pressed="false">INR</button>
@@ -271,27 +293,6 @@
   </header>
 
   <main class="shell">
-    <section class="panel restore-panel" id="restorePanel" hidden>
-      <div class="panel-head">
-        <h2 id="restoreTitle">Restore December data</h2>
-        <p id="restoreHelp">
-          iPhone Home Screen cannot see Chrome data. Export a file in Chrome, then import it here.
-        </p>
-      </div>
-      <div class="restore-actions">
-        <button type="button" class="primary-btn" id="exportFileBtn">Export Daybook file</button>
-        <label class="primary-btn file-btn">
-          Import Daybook file
-          <input id="importFileInput" type="file" accept="application/json,.json,text/plain" hidden />
-        </label>
-        <button type="button" class="ghost-btn" id="clipboardRestoreBtn">Paste backup from clipboard</button>
-      </div>
-      <label class="field">
-        <span>Or paste Chrome backup link</span>
-        <textarea id="restorePasteInput" rows="3" placeholder="Paste full backup link or daybook JSON here"></textarea>
-      </label>
-      <button type="button" class="ghost-btn" id="restorePasteBtn">Restore pasted data</button>
-    </section>
 
     <section class="hero" aria-labelledby="heroTitle">
       <p class="eyebrow" id="monthLabel">This month</p>
@@ -559,6 +560,6 @@
     </div>
   </div>
 
-  <script src="app.js" defer></script>
+  <script src="app.js?v=22" defer></script>
 </body>
 </html>

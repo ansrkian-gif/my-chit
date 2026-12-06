@@ -632,22 +632,45 @@ body.modal-open .toast {
 }
 
 .restore-panel {
-  border-color: rgba(94, 196, 181, 0.45);
-  background: linear-gradient(160deg, rgba(61, 155, 143, 0.18), rgba(7, 19, 31, 0.72));
+  border: 1px solid rgba(94, 196, 181, 0.45);
+  border-radius: 18px;
+  background: linear-gradient(160deg, rgba(61, 155, 143, 0.22), rgba(7, 19, 31, 0.88));
+  padding: 1rem 1.05rem 1.1rem;
+}
+
+.restore-panel-top {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  margin: calc(0.35rem + var(--safe-top)) 0.85rem 0.65rem;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+}
+
+.restore-panel[hidden] {
+  display: none !important;
 }
 
 .restore-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.55rem;
-  margin-bottom: 0.85rem;
+  margin: 0.75rem 0;
 }
 
-.file-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+.file-input-real {
+  display: block;
+  width: 100%;
+  margin: 0 0 0.75rem;
+  color: var(--sand);
+}
+
+.topbar-import {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.82rem;
+}
+
+.topbar-import[hidden] {
+  display: none !important;
 }
 
 .sync-box {

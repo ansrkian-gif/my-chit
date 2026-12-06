@@ -165,6 +165,8 @@
     prepareHomeBtn: document.getElementById("prepareHomeBtn"),
     restorePanel: document.getElementById("restorePanel"),
     exportFileBtn: document.getElementById("exportFileBtn"),
+    importFileBtn: document.getElementById("importFileBtn"),
+    topImportBtn: document.getElementById("topImportBtn"),
     importFileInput: document.getElementById("importFileInput"),
     clipboardRestoreBtn: document.getElementById("clipboardRestoreBtn"),
     restorePasteInput: document.getElementById("restorePasteInput"),
@@ -819,9 +821,23 @@
   }
 
   function syncRestorePanel() {
-    if (!els.restorePanel) return;
-    // Show whenever this profile has no expenses (typical empty Home Screen icon).
-    els.restorePanel.hidden = expenseCount(state) > 0;
+    const empty = expenseCount(state) === 0;
+    if (els.restorePanel) els.restorePanel.hidden = !empty;
+    if (els.topImportBtn) els.topImportBtn.hidden = !empty;
+  }
+
+  function openImportPicker() {
+    if (!els.importFileInput) {
+      showToast("Import not available — hard refresh Daybook");
+      return;
+    }
+    try {
+      els.importFileInput.value = "";
+      els.importFileInput.click();
+    } catch {
+      showToast("Use the file chooser under Import Daybook file");
+      els.importFileInput.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
   }
 
   async function applyRestoredPayload(payload, { dash = "", book = "" } = {}) {
@@ -2367,6 +2383,8 @@
   els.settingsExportBtn?.addEventListener("click", () => exportDaybookFile());
   els.prepareHomeBtn?.addEventListener("click", () => prepareHomescreenIcon());
   els.exportFileBtn?.addEventListener("click", () => exportDaybookFile());
+  els.importFileBtn?.addEventListener("click", () => openImportPicker());
+  els.topImportBtn?.addEventListener("click", () => openImportPicker());
   els.importFileInput?.addEventListener("change", async (event) => {
     const file = event.target.files && event.target.files[0];
     await importDaybookFile(file);
@@ -2616,14 +2634,19 @@
   });
 
   if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "daybook-sw-updated") {
+        showToast("Daybook updated — reloading");
+        setTimeout(() => location.reload(), 500);
+      }
+    });
     navigator.serviceWorker
-      .register("./sw.js", { updateViaCache: "none" })
+      .register("./sw.js?v=22", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
           state.bookId || localStorage.getItem(bookKey()) || ""
         );
-        // Force a snapshot into the shared worker cache for Home Screen opens.
         if (expenseCount(state) > 0) {
           rememberBookForHomescreen(ensureBookId(), exportPayload());
         }
@@ -2631,6 +2654,8 @@
       .catch(() => {});
   }
 
+  // Show Import immediately, before async boot finishes.
+  syncRestorePanel();
   syncPayByUi();
   syncDashboardUi();
   boot();

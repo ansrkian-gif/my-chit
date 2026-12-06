@@ -1,4 +1,4 @@
-const CACHE = "daybook-v21";
+const CACHE = "daybook-v22";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
 const SNAP_KWD_URL = "./daybook-snap-kwd.json";
@@ -11,15 +11,20 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
         keys
           .filter((k) => k !== CACHE && k !== BOOK_CACHE)
           .map((k) => caches.delete(k))
-      )
-    )
+      );
+      await self.clients.claim();
+      const clients = await self.clients.matchAll({ type: "window" });
+      for (const client of clients) {
+        client.postMessage({ type: "daybook-sw-updated", cache: CACHE });
+      }
+    })()
   );
-  self.clients.claim();
 });
 
 function jsonResponse(data) {
@@ -151,8 +156,17 @@ function injectBootstrap(html, remembered) {
   return tag + html;
 }
 
-// Network-first app shell. Home Screen launches get the latest Chrome snapshot
- // injected into HTML so standalone storage can rehydrate.
+function isAppAsset(url) {
+  return (
+    url.pathname.endsWith("/app.js") ||
+    url.pathname.endsWith("/styles.css") ||
+    url.pathname.endsWith("/index.html") ||
+    url.pathname.endsWith("/sw.js") ||
+    url.pathname.endsWith("/manifest.webmanifest")
+  );
+}
+
+// Network-first everything for the app shell so Home Screen never sticks on an old build.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -164,9 +178,10 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         const remembered = await rememberedLaunch();
         const target = normalizeAppUrl(url);
-        const hasPacked = Boolean(target.searchParams.get("d") || (target.hash || "").startsWith("#d="));
+        const hasPacked = Boolean(
+          target.searchParams.get("d") || (target.hash || "").startsWith("#d=")
+        );
         const bare = !target.searchParams.get("book") && !hasPacked;
-        // Never strip a packed backup payload — iPhone Home Screen depends on it.
         if (bare && remembered.bookId) {
           target.searchParams.set("book", remembered.bookId);
           target.searchParams.set("dash", remembered.dash || "kwd");
@@ -179,6 +194,10 @@ self.addEventListener("fetch", (event) => {
           const shellUrl = new URL("./index.html", target).toString();
           const shell = await fetch(shellUrl, { cache: "no-store" });
           let html = await shell.text();
+          // Force cache-busted assets inside the shell for Home Screen.
+          html = html
+            .replace(/href="styles\.css(\?v=\d+)?"/g, 'href="styles.css?v=22"')
+            .replace(/src="app\.js(\?v=\d+)?"/g, 'src="app.js?v=22"');
           html = injectBootstrap(html, remembered);
           if (
             bare &&
@@ -186,8 +205,6 @@ self.addEventListener("fetch", (event) => {
             remembered.bookId &&
             target.toString() !== url.toString()
           ) {
-            // Set bootstrap, then move to the canonical book URL in-page so
-            // sessionStorage survives (unlike a 302 redirect response).
             const jump = `<script>location.replace(${JSON.stringify(target.toString())});</script>`;
             html = html.includes("<head>")
               ? html.replace("<head>", `<head>${jump}`)
@@ -210,13 +227,21 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  if (isAppAsset(url)) {
+    event.respondWith(
+      fetch(request, { cache: "no-store" }).catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        throw new Error("offline");
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (
-          response.ok &&
-          (url.pathname.endsWith(".svg") || url.pathname.endsWith(".webmanifest"))
-        ) {
+        if (response.ok && url.pathname.endsWith(".svg")) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(request, copy));
         }
@@ -225,9 +250,6 @@ self.addEventListener("fetch", (event) => {
       .catch(async () => {
         const cached = await caches.match(request);
         if (cached) return cached;
-        if (request.mode === "navigate") {
-          return caches.match("./index.html");
-        }
         throw new Error("offline");
       })
   );
