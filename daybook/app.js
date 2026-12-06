@@ -34,6 +34,7 @@
     "Loan repayment",
     "Electricity",
     "Baby care",
+    "Laundry",
     "Other",
   ];
 
@@ -1375,7 +1376,8 @@
     });
     if (els.dayChartLabel) els.dayChartLabel.textContent = monthLabel;
     if (els.chartsSub) {
-      els.chartsSub.textContent = `Showing ${monthLabel}. Category chart uses ${formatShortDate(viewDate)}.`;
+      const dash = dashConfig();
+      els.chartsSub.textContent = `${dash.label} · ${monthLabel}. Category bars are month totals for this dashboard only.`;
     }
 
     if (max <= 0) {
@@ -1426,50 +1428,116 @@
     `;
   }
 
+  function formatChartAmount(amount) {
+    const n = Number(amount || 0);
+    const dash = dashConfig();
+    if (dash.currency === "INR") {
+      if (n >= 100000) return `${(n / 100000).toFixed(1)}L`;
+      if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+      return String(Math.round(n));
+    }
+    if (n >= 100) return n.toFixed(0);
+    if (n >= 10) return n.toFixed(1);
+    return n.toFixed(3).replace(/\.?0+$/, "") || "0";
+  }
+
+  function wrapCategoryLabel(label, maxChars = 10) {
+    const text = String(label || "");
+    if (text.length <= maxChars) return [text];
+    const words = text.split(/\s+/);
+    if (words.length === 1) {
+      return [text.slice(0, maxChars - 1) + "…"];
+    }
+    const lines = [];
+    let current = "";
+    for (const word of words) {
+      const next = current ? `${current} ${word}` : word;
+      if (next.length > maxChars && current) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = next;
+      }
+    }
+    if (current) lines.push(current);
+    return lines.slice(0, 2).map((line, index, all) =>
+      index === all.length - 1 && line.length > maxChars
+        ? `${line.slice(0, maxChars - 1)}…`
+        : line
+    );
+  }
+
   function renderCategoryChart() {
     if (!els.categoryChart) return;
-    const items = expensesForDate(viewDate);
+    const ym = monthKey(viewDate);
+    const items = expensesForMonth(ym);
+    const monthLabel = parseISODate(viewDate).toLocaleDateString("en-GB", {
+      month: "short",
+      year: "numeric",
+    });
+    const dash = dashConfig();
     if (els.categoryChartLabel) {
-      els.categoryChartLabel.textContent =
-        viewDate === toISODate() ? "Today" : formatShortDate(viewDate);
+      els.categoryChartLabel.textContent = `${dash.currency} · ${monthLabel}`;
     }
 
     if (!items.length) {
-      els.categoryChart.innerHTML = `<p class="chart-empty">No categories for this day.</p>`;
+      els.categoryChart.innerHTML = `<p class="chart-empty">No category spend in this month yet.</p>`;
       return;
     }
 
     const byCat = new Map();
     for (const e of items) {
-      byCat.set(e.category, (byCat.get(e.category) || 0) + Number(e.amount || 0));
+      const key = e.category || "Other";
+      byCat.set(key, (byCat.get(key) || 0) + Number(e.amount || 0));
     }
     const rows = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
     const max = Math.max(...rows.map(([, v]) => v), 0);
     const total = rows.reduce((acc, [, v]) => acc + v, 0);
-    const width = 320;
-    const rowH = 28;
-    const height = Math.max(120, rows.length * rowH + 16);
-    const padL = 78;
-    const padR = 58;
-    const barMax = width - padL - padR;
+
+    const count = rows.length;
+    const barSlot = Math.max(36, Math.min(56, Math.floor(280 / Math.max(count, 1))));
+    const width = Math.max(320, count * barSlot + 48);
+    const height = 220;
+    const padL = 12;
+    const padR = 12;
+    const padT = 28;
+    const padB = 52;
+    const chartW = width - padL - padR;
+    const chartH = height - padT - padB;
+    const gap = Math.max(8, chartW / count / 5);
+    const barW = Math.max(14, chartW / count - gap);
 
     const bars = rows
       .map(([category, amount], index) => {
-        const y = 10 + index * rowH;
-        const w = max > 0 ? Math.max(4, (amount / max) * barMax) : 0;
+        const h = max > 0 ? Math.max(4, (amount / max) * chartH) : 0;
+        const x = padL + index * (barW + gap) + gap / 2;
+        const y = padT + chartH - h;
         const pct = total > 0 ? Math.round((amount / total) * 100) : 0;
+        const labelLines = wrapCategoryLabel(category, barW > 40 ? 11 : 8);
+        const label = labelLines
+          .map(
+            (line, lineIndex) =>
+              `<text x="${x + barW / 2}" y="${height - 34 + lineIndex * 11}" text-anchor="middle" fill="#d8c4a4" font-size="9">${escapeHtml(line)}</text>`
+          )
+          .join("");
         return `
-          <text x="0" y="${y + 12}" fill="#d8c4a4" font-size="11">${escapeHtml(category)}</text>
-          <rect x="${padL}" y="${y}" width="${w}" height="16" rx="8" fill="${categoryColor(index)}"></rect>
-          <text x="${padL + w + 8}" y="${y + 12}" fill="#eef5f4" font-size="11">${pct}%</text>
+          <rect class="category-bar" x="${x}" y="${y}" width="${barW}" height="${h}"
+            rx="6" fill="${categoryColor(index)}">
+            <title>${escapeHtml(category)}: ${formatMoney(amount)} (${pct}%)</title>
+          </rect>
+          <text x="${x + barW / 2}" y="${y - 8}" text-anchor="middle" fill="#eef5f4" font-size="10" font-weight="600">${escapeHtml(formatChartAmount(amount))}</text>
+          ${label}
         `;
       })
       .join("");
 
     els.categoryChart.innerHTML = `
-      <svg viewBox="0 0 ${width} ${height}" role="presentation">
+      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(dash.label)} category spend for ${escapeHtml(monthLabel)}">
+        <line x1="${padL}" y1="${padT + chartH}" x2="${width - padR}" y2="${padT + chartH}"
+          stroke="rgba(214,232,236,0.16)" />
         ${bars}
       </svg>
+      <p class="chart-total">Month total · ${formatMoney(total)}</p>
     `;
   }
 

@@ -706,16 +706,40 @@ body.modal-open .toast {
   min-height: 180px;
 }
 
+.chart-frame-category {
+  min-height: 240px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .chart-frame svg {
   width: 100%;
   height: auto;
   display: block;
 }
 
+.chart-frame-category svg {
+  min-width: 280px;
+}
+
 .chart-empty {
   color: var(--muted);
   font-size: 0.9rem;
   padding: 1.5rem 0.2rem;
+}
+
+.chart-total {
+  margin: 0.65rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.category-bar {
+  transition: opacity 0.2s ease;
+}
+
+.category-bar:hover {
+  opacity: 0.88;
 }
 
 .history-item {
