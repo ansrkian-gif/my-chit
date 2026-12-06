@@ -1,4 +1,4 @@
-const CACHE = "daybook-v18";
+const CACHE = "daybook-v19";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
 const SNAP_KWD_URL = "./daybook-snap-kwd.json";
@@ -126,32 +126,78 @@ function isAppNavigation(url) {
   );
 }
 
-// Network-first for app shell so updates never trap users on a stale build.
-// Bare Home Screen launches (no ?book=) redirect to the last known book id.
+function normalizeAppUrl(url) {
+  const next = new URL(url);
+  if (next.pathname.endsWith("/index.html")) {
+    next.pathname = next.pathname.replace(/\/index\.html$/, "/");
+  } else if (!next.pathname.endsWith("/")) {
+    next.pathname = `${next.pathname}/`;
+  }
+  return next;
+}
+
+function injectBootstrap(html, remembered) {
+  const parts = [];
+  if (remembered.snapshot && scoreSnap(remembered.snapshot) > 0) {
+    parts.push(
+      `try{sessionStorage.setItem("daybook.bootstrap",${JSON.stringify(
+        JSON.stringify(remembered.snapshot)
+      )});}catch(e){}`
+    );
+  }
+  if (!parts.length) return html;
+  const tag = `<script>${parts.join("")}</script>`;
+  if (html.includes("<head>")) return html.replace("<head>", `<head>${tag}`);
+  return tag + html;
+}
+
+// Network-first app shell. Home Screen launches get the latest Chrome snapshot
+ // injected into HTML so standalone storage can rehydrate.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === "navigate" && isAppNavigation(url) && !url.searchParams.get("book")) {
+  if (request.mode === "navigate" && isAppNavigation(url)) {
     event.respondWith(
       (async () => {
         const remembered = await rememberedLaunch();
-        if (remembered.bookId) {
-          const next = new URL(request.url);
-          // Normalize to folder URL so cookie Path=/daybook/ always matches.
-          if (next.pathname.endsWith("/index.html")) {
-            next.pathname = next.pathname.replace(/\/index\.html$/, "/");
-          } else if (!next.pathname.endsWith("/")) {
-            next.pathname = `${next.pathname}/`;
-          }
-          next.searchParams.set("book", remembered.bookId);
-          next.searchParams.set("dash", remembered.dash || "kwd");
-          next.searchParams.set("from", "homescreen");
-          return Response.redirect(next.toString(), 302);
+        const target = normalizeAppUrl(url);
+        const bare = !target.searchParams.get("book");
+        if (bare && remembered.bookId) {
+          target.searchParams.set("book", remembered.bookId);
+          target.searchParams.set("dash", remembered.dash || "kwd");
+          target.searchParams.set("from", "homescreen");
+        } else if (!target.searchParams.get("dash") && remembered.dash) {
+          target.searchParams.set("dash", remembered.dash);
         }
-        return fetch(request);
+
+        try {
+          const shellUrl = new URL("./index.html", target).toString();
+          const shell = await fetch(shellUrl, { cache: "no-store" });
+          let html = await shell.text();
+          html = injectBootstrap(html, remembered);
+          if (bare && remembered.bookId && target.toString() !== url.toString()) {
+            // Set bootstrap, then move to the canonical book URL in-page so
+            // sessionStorage survives (unlike a 302 redirect response).
+            const jump = `<script>location.replace(${JSON.stringify(target.toString())});</script>`;
+            html = html.includes("<head>")
+              ? html.replace("<head>", `<head>${jump}`)
+              : jump + html;
+          }
+          return new Response(html, {
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        } catch {
+          if (bare && remembered.bookId) {
+            return Response.redirect(target.toString(), 302);
+          }
+          return fetch(request);
+        }
       })()
     );
     return;

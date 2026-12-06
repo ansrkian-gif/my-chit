@@ -95,6 +95,45 @@
           localStorage.setItem("daybook.dashboard", dash);
         } catch (e) {}
       }
+      function hydrateFromCacheIfEmpty(activeDash, activeBook) {
+        var local = readLedger(activeDash === "inr" ? "inr" : "kwd");
+        if (local && local.n > 0) return;
+        if (!("caches" in window)) return;
+        window.__daybookLaunchGate = caches
+          .open("daybook-book-v1")
+          .then(function (cache) {
+            return Promise.all([
+              cache.match("./daybook-snap-kwd.json"),
+              cache.match("./daybook-snap-inr.json"),
+            ]);
+          })
+          .then(function (hits) {
+            return Promise.all(
+              hits.map(function (hit) {
+                return hit ? hit.json() : null;
+              })
+            );
+          })
+          .then(function (parts) {
+            var kwd = parts[0];
+            var inr = parts[1];
+            var pick =
+              activeDash === "inr"
+                ? inr || kwd
+                : kwd || inr;
+            if (activeBook) {
+              if (kwd && kwd.bookId === activeBook) pick = kwd;
+              if (inr && inr.bookId === activeBook) pick = inr;
+            }
+            if (pick && pick.expenses && pick.expenses.length) {
+              try {
+                sessionStorage.setItem("daybook.bootstrap", JSON.stringify(pick));
+              } catch (e) {}
+            }
+          })
+          .catch(function () {});
+      }
+
       if (book) {
         // Old mobile shortcuts often have ?book= only. Keep them on Kuwait
         // unless the link explicitly asks for the India dashboard.
@@ -117,6 +156,8 @@
           // Legacy single book key stays Kuwait-only so India never inherits it.
           if (dash === "kwd") localStorage.setItem("daybook.bookId", book);
         } catch (e) {}
+        // Standalone Home Screen often has the book id but empty storage.
+        hydrateFromCacheIfEmpty(dash, book);
         return;
       }
 
@@ -460,8 +501,11 @@
   </div>
 
   <div class="sync-banner" id="syncBanner" hidden>
-    <p>Open this Chrome link once after saving, then Add to Home Screen again so the icon keeps your December data.</p>
-    <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy backup link</button>
+    <p>To fix the Home Screen icon: tap Prepare, then browser menu → Add to Home Screen (replace the old icon).</p>
+    <div class="sync-banner-actions">
+      <button type="button" class="primary-btn" id="prepareHomeBtn">Prepare Home Screen</button>
+      <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy backup link</button>
+    </div>
   </div>
 
   <script src="app.js" defer></script>

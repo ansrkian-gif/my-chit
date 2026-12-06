@@ -590,6 +590,25 @@ body.modal-open .toast {
   font-size: 0.88rem;
 }
 
+.sync-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.sync-banner-actions .primary-btn,
+.sync-banner-actions .ghost-btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .sync-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 .sync-box {
   display: grid;
   gap: 0.55rem;

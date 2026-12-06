@@ -161,6 +161,7 @@
     ghTokenInput: document.getElementById("ghTokenInput"),
     syncBanner: document.getElementById("syncBanner"),
     bannerCopyBtn: document.getElementById("bannerCopyBtn"),
+    prepareHomeBtn: document.getElementById("prepareHomeBtn"),
     syncStatus: document.getElementById("syncStatus"),
     toast: document.getElementById("toast"),
   };
@@ -704,20 +705,39 @@
     return buildSyncLink(token);
   }
 
-  async function updateAddressBar() {
-    // Keep the live URL / home-screen shortcut on ?book= only so each open
-    // fetches the latest cloud snapshot instead of a stale packed payload.
-    const shortcut = bookOnlyLink();
-    history.replaceState(null, "", shortcut);
+  // Android/iOS Home Screen icons capture the current URL. Keep the packed
+  // ledger in the address bar when it fits so the icon does not open empty.
+  const HOME_SCREEN_URL_MAX = 3500;
+
+  async function homescreenLink() {
     const share = await syncLink();
+    if (share.length <= HOME_SCREEN_URL_MAX) return share;
+    return bookOnlyLink();
+  }
+
+  async function updateAddressBar({ preferHomescreen = true } = {}) {
+    const share = await syncLink();
+    const shortcut = preferHomescreen ? await homescreenLink() : bookOnlyLink();
+    history.replaceState(null, "", shortcut);
     if (els.syncLinkInput) els.syncLinkInput.value = share;
     if (els.syncBanner) els.syncBanner.hidden = false;
     return share;
   }
 
+  async function prepareHomescreenIcon() {
+    persistLocal();
+    const link = await homescreenLink();
+    history.replaceState(null, "", link);
+    await updateDynamicManifest({ forcePayload: true });
+    if (els.syncLinkInput) els.syncLinkInput.value = await syncLink();
+    if (els.syncBanner) els.syncBanner.hidden = false;
+    showToast("URL ready — now tap browser menu → Add to Home Screen");
+    return link;
+  }
+
   async function copySyncLink() {
     persistLocal();
-    const link = await updateAddressBar();
+    const link = await updateAddressBar({ preferHomescreen: true });
     try {
       await navigator.clipboard.writeText(link);
       showToast("Full backup link copied — open this exact link to restore");
@@ -1089,23 +1109,35 @@
     });
   }
 
-  async function updateDynamicManifest() {
+  async function updateDynamicManifest({ forcePayload = false } = {}) {
     try {
       const bookId = ensureBookId();
       const dash = dashConfig();
       rememberBookForHomescreen(bookId);
       const start = new URL(`?dash=${dash.id}&book=${bookId}`, location.href);
-      // Drop packed payload from the installed shortcut URL — Home Screen
-      // truncates long ?d= links and then opens a blank book.
-      start.searchParams.delete("d");
       start.hash = "";
+      // Prefer embedding the packed ledger so Install/Add to Home Screen
+      // opens with December data even in a fresh standalone storage bucket.
+      try {
+        const token = await compressPayload(exportPayload());
+        const withPayload = new URL(start);
+        withPayload.searchParams.set("d", token);
+        withPayload.searchParams.set("from", "homescreen");
+        if (forcePayload || withPayload.toString().length <= HOME_SCREEN_URL_MAX) {
+          start.search = withPayload.search;
+        } else {
+          start.searchParams.set("from", "homescreen");
+        }
+      } catch {
+        start.searchParams.set("from", "homescreen");
+      }
       const scope = new URL("./", location.href);
       const manifest = {
         name: `Daybook · ${dash.label}`,
         short_name: `Daybook ${dash.currency}`,
         description: "Track daily expenses and stay within your budget.",
         id: `${scope.pathname}?dash=${dash.id}&book=${bookId}`,
-        start_url: start.pathname + start.search,
+        start_url: `${start.pathname}${start.search}`,
         scope: scope.pathname,
         display: "standalone",
         background_color: "#07131F",
@@ -1120,7 +1152,9 @@
           },
         ],
       };
-      const blob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+      const blob = new Blob([JSON.stringify(manifest)], {
+        type: "application/manifest+json",
+      });
       const url = URL.createObjectURL(blob);
       let link = document.querySelector('link[rel="manifest"]');
       if (!link) {
@@ -2046,6 +2080,7 @@
   els.showSummaryBtn.addEventListener("click", () => showDailySummary({ force: true }));
   els.copySyncBtn?.addEventListener("click", () => copySyncLink());
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
+  els.prepareHomeBtn?.addEventListener("click", () => prepareHomescreenIcon());
   els.dashKwdBtn?.addEventListener("click", () => switchDashboard("kwd"));
   els.dashInrBtn?.addEventListener("click", () => switchDashboard("inr"));
 
@@ -2152,11 +2187,47 @@
       bookFromUrl: bookFromUrl || bootstrapped?.bookId || "",
       packed,
     });
+    // Home Screen / packed URL / SW snapshot: always prefer richer restore data.
+    if (packed) {
+      try {
+        const payload = await decompressPayload(packed);
+        if (payload) {
+          applyPayload(payload, {
+            force: expenseCount(state) === 0 || fromHomescreen,
+            dashId: dashFromUrl,
+          });
+        }
+      } catch {
+        // ignore truncated payloads
+      }
+    }
     if (bootstrapped) {
       applyPayload(bootstrapped, {
-        force: expenseCount(state) === 0,
+        force: expenseCount(state) === 0 || fromHomescreen,
         dashId: dashFromUrl,
       });
+    }
+    // Final safety net: pull SW snapshot directly if this profile is still empty.
+    if (expenseCount(state) === 0 && "caches" in window) {
+      try {
+        const cache = await caches.open("daybook-book-v1");
+        const hit =
+          (await cache.match(
+            dashFromUrl === "inr"
+              ? "./daybook-snap-inr.json"
+              : "./daybook-snap-kwd.json"
+          )) ||
+          (await cache.match("./daybook-snap-kwd.json")) ||
+          (await cache.match("./daybook-snap-inr.json"));
+        if (hit) {
+          const snap = await hit.json();
+          if (snap && expenseCount(snap) > 0) {
+            applyPayload(snap, { force: true, dashId: dashFromUrl });
+          }
+        }
+      } catch {
+        // ignore
+      }
     }
     await updateAddressBar();
     await updateDynamicManifest();
@@ -2230,11 +2301,16 @@
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker
-      .register("./sw.js")
-      .then(() => {
+      .register("./sw.js", { updateViaCache: "none" })
+      .then((reg) => {
+        reg.update().catch(() => {});
         rememberBookForHomescreen(
           state.bookId || localStorage.getItem(bookKey()) || ""
         );
+        // Force a snapshot into the shared worker cache for Home Screen opens.
+        if (expenseCount(state) > 0) {
+          rememberBookForHomescreen(ensureBookId(), exportPayload());
+        }
       })
       .catch(() => {});
   }
