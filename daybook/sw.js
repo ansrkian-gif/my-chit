@@ -1,4 +1,4 @@
-const CACHE = "daybook-v23";
+const CACHE = "daybook-v24";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
 const SNAP_KWD_URL = "./daybook-snap-kwd.json";
@@ -196,8 +196,8 @@ self.addEventListener("fetch", (event) => {
           let html = await shell.text();
           // Force cache-busted assets inside the shell for Home Screen.
           html = html
-            .replace(/href="styles\.css(\?v=\d+)?"/g, 'href="styles.css?v=23"')
-            .replace(/src="app\.js(\?v=\d+)?"/g, 'src="app.js?v=23"');
+            .replace(/href="styles\.css(\?v=\d+)?"/g, 'href="styles.css?v=24"')
+            .replace(/src="app\.js(\?v=\d+)?"/g, 'src="app.js?v=24"');
           html = injectBootstrap(html, remembered);
           if (
             bare &&

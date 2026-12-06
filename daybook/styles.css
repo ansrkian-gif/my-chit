@@ -671,12 +671,14 @@ body.modal-open .toast {
   color: var(--sand);
 }
 
-.topbar-import {
+.topbar-import,
+.topbar-refresh {
   padding: 0.35rem 0.7rem;
   font-size: 0.82rem;
 }
 
-.topbar-import[hidden] {
+.topbar-import[hidden],
+.topbar-refresh[hidden] {
   display: none !important;
 }
 

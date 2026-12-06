@@ -167,6 +167,7 @@
     exportFileBtn: document.getElementById("exportFileBtn"),
     importFileBtn: document.getElementById("importFileBtn"),
     topImportBtn: document.getElementById("topImportBtn"),
+    refreshAppBtn: document.getElementById("refreshAppBtn"),
     dismissRestoreBtn: document.getElementById("dismissRestoreBtn"),
     importFileInput: document.getElementById("importFileInput"),
     clipboardRestoreBtn: document.getElementById("clipboardRestoreBtn"),
@@ -175,6 +176,9 @@
     iosHomeModal: document.getElementById("iosHomeModal"),
     iosPasteInput: document.getElementById("iosPasteInput"),
     iosRestoreBtn: document.getElementById("iosRestoreBtn"),
+    settingsImportBtn: document.getElementById("settingsImportBtn"),
+    settingsRefreshBtn: document.getElementById("settingsRefreshBtn"),
+    bannerRefreshBtn: document.getElementById("bannerRefreshBtn"),
     syncStatus: document.getElementById("syncStatus"),
     toast: document.getElementById("toast"),
   };
@@ -841,6 +845,29 @@
       // Always keep a one-tap Import on iPhone Home Screen.
       els.topImportBtn.hidden = iosHome ? false : !empty;
     }
+    if (els.refreshAppBtn) {
+      // Refresh loads new app features into the Home Screen icon.
+      els.refreshAppBtn.hidden = false;
+    }
+  }
+
+  async function refreshHomeScreenApp() {
+    persistLocal();
+    showToast("Checking for Daybook updates…");
+    try {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) await reg.update();
+      }
+    } catch {
+      // ignore
+    }
+    // Bust caches for the next load.
+    const next = new URL(location.href);
+    next.searchParams.set("refresh", String(Date.now()));
+    setTimeout(() => {
+      location.replace(next.toString());
+    }, 250);
   }
 
   function dismissRestorePanel() {
@@ -2404,10 +2431,14 @@
   els.copySyncBtn?.addEventListener("click", () => copySyncLink());
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
   els.settingsExportBtn?.addEventListener("click", () => exportDaybookFile());
+  els.settingsImportBtn?.addEventListener("click", () => openImportPicker());
+  els.settingsRefreshBtn?.addEventListener("click", () => refreshHomeScreenApp());
+  els.bannerRefreshBtn?.addEventListener("click", () => refreshHomeScreenApp());
   els.prepareHomeBtn?.addEventListener("click", () => prepareHomescreenIcon());
   els.exportFileBtn?.addEventListener("click", () => exportDaybookFile());
   els.importFileBtn?.addEventListener("click", () => openImportPicker());
   els.topImportBtn?.addEventListener("click", () => openImportPicker());
+  els.refreshAppBtn?.addEventListener("click", () => refreshHomeScreenApp());
   els.dismissRestoreBtn?.addEventListener("click", () => dismissRestorePanel());
   els.importFileInput?.addEventListener("change", async (event) => {
     const file = event.target.files && event.target.files[0];
@@ -2665,7 +2696,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=23", { updateViaCache: "none" })
+      .register("./sw.js?v=24", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(

@@ -248,7 +248,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=23" />
+  <link rel="stylesheet" href="styles.css?v=24" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -259,7 +259,7 @@
       <div>
         <h2 id="restoreTitle">Import your Chrome Daybook</h2>
         <p id="restoreHelp">
-          This panel stays open on iPhone Home Screen. In Chrome tap Export, then here tap Import and choose that file.
+          Expenses: Chrome → Export → here Import. New app features: tap Refresh (no need to recreate the icon).
         </p>
       </div>
       <button type="button" class="ghost-btn" id="dismissRestoreBtn" aria-label="Hide import panel">Hide</button>
@@ -287,6 +287,7 @@
     </div>
     <div class="topbar-actions">
       <button type="button" class="primary-btn topbar-import" id="topImportBtn">Import</button>
+      <button type="button" class="ghost-btn topbar-refresh" id="refreshAppBtn" aria-label="Refresh Daybook">Refresh</button>
       <div class="dash-switch" role="group" aria-label="Dashboard">
         <button type="button" class="dash-btn is-active" id="dashKwdBtn" data-dash="kwd" aria-pressed="true">KWD</button>
         <button type="button" class="dash-btn" id="dashInrBtn" data-dash="inr" aria-pressed="false">INR</button>
@@ -519,6 +520,9 @@
           <input id="syncLinkInput" type="text" readonly />
           <button type="button" class="ghost-btn" id="copySyncBtn">Copy backup link</button>
           <button type="button" class="ghost-btn" id="settingsExportBtn">Export Daybook file</button>
+          <button type="button" class="ghost-btn" id="settingsImportBtn">Import Daybook file</button>
+          <button type="button" class="ghost-btn" id="settingsRefreshBtn">Refresh app / load updates</button>
+          <p class="sync-help">iPhone Home Screen tip: recreate the icon only if Refresh does not pick up a new version. For new expenses from Chrome, Export then Import again.</p>
           <p class="sync-status" id="syncStatus">Cloud backup: checking…</p>
         </div>
         <label class="field">
@@ -531,11 +535,12 @@
   </div>
 
   <div class="sync-banner" id="syncBanner" hidden>
-    <p>iPhone: Export Daybook file in Chrome, open the Home Screen icon, then Import that file.</p>
-    <p data-ios-help hidden>Chrome → Export Daybook file → Share/Save → Home Screen icon → Import Daybook file</p>
+    <p>Expenses need Export → Import on iPhone. App feature updates: open the icon and tap Refresh.</p>
+    <p data-ios-help hidden>Chrome → Export file → Home Screen → Import. For new features only, tap Refresh on the icon.</p>
     <div class="sync-banner-actions">
       <button type="button" class="primary-btn" id="prepareHomeBtn">Export Daybook file</button>
       <button type="button" class="ghost-btn" id="bannerCopyBtn">Copy backup link</button>
+      <button type="button" class="ghost-btn" id="bannerRefreshBtn">Refresh app</button>
     </div>
   </div>
 
@@ -563,6 +568,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=23" defer></script>
+  <script src="app.js?v=24" defer></script>
 </body>
 </html>
