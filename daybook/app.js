@@ -889,28 +889,142 @@
     }
   }
 
+  function mintBookId(avoidIds = []) {
+    let next = uid().replaceAll("-", "").slice(0, 12);
+    const blocked = new Set(avoidIds.filter(Boolean));
+    while (blocked.has(next)) {
+      next = uid().replaceAll("-", "").slice(0, 12);
+    }
+    return next;
+  }
+
+  function writeDashLedger(dashId, ledger, { mergeWithExisting = true } = {}) {
+    const id = normalizeDash(dashId);
+    const incoming = normalizeState(ledger, id);
+    const existing = loadLocal(id);
+    let next = mergeWithExisting ? mergeLedgers(existing, incoming, id) : incoming;
+    next = normalizeState(next, id);
+    const otherBook = bookIdForDash(otherDash(id));
+    if (!next.bookId || next.bookId === "local" || next.bookId === otherBook) {
+      next.bookId =
+        (existing.bookId && existing.bookId !== otherBook && existing.bookId !== "local"
+          ? existing.bookId
+          : "") || mintBookId([otherBook, incoming.bookId]);
+    }
+    next.dashboard = id;
+    next.currency = dashConfig(id).currency;
+    next.budget = readBudget(next.budget, dashConfig(id).defaultBudget);
+    next.updatedAt = Math.max(Number(next.updatedAt || 0), Date.now());
+    localStorage.setItem(storageKey(id), JSON.stringify(next));
+    localStorage.setItem(bookKey(id), next.bookId);
+    localStorage.setItem(`${storageKey(id)}.initialized`, "1");
+    try {
+      localStorage.setItem(`daybook.backup.${id}`, JSON.stringify(next));
+      localStorage.setItem(`daybook.backup.book.${next.bookId}`, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    if (id === "kwd") {
+      localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(LEGACY_BOOK_KEY, next.bookId);
+      localStorage.setItem(`${LEGACY_STORAGE_KEY}.initialized`, "1");
+      idbSet("snapshot", next);
+      idbSet(`book:${next.bookId}`, next);
+    }
+    idbSet(`snapshot:${id}`, next);
+    idbSet(`book:${id}:${next.bookId}`, next);
+    idbSet(`export:${next.bookId}`, next);
+    return next;
+  }
+
+  function isDualBackup(payload) {
+    return Boolean(
+      payload &&
+        typeof payload === "object" &&
+        payload.ledgers &&
+        typeof payload.ledgers === "object" &&
+        (payload.ledgers.kwd || payload.ledgers.inr)
+    );
+  }
+
+  function backupHasExpenses(payload) {
+    if (!payload || typeof payload !== "object") return false;
+    if (isDualBackup(payload)) {
+      return (
+        expenseCount(payload.ledgers.kwd) > 0 || expenseCount(payload.ledgers.inr) > 0
+      );
+    }
+    return expenseCount(payload) > 0;
+  }
+
   async function applyRestoredPayload(payload, { dash = "", book = "" } = {}) {
     if (!payload || typeof payload !== "object") return false;
-    const resolvedDash = normalizeDash(
+    const stayOn = activeDash;
+
+    // New format: both Kuwait and India in one file — restore each slot only.
+    if (isDualBackup(payload)) {
+      const restored = [];
+      for (const id of ["kwd", "inr"]) {
+        const ledger = payload.ledgers[id];
+        if (!ledger || typeof ledger !== "object") continue;
+        if (expenseCount(ledger) === 0 && expenseCount(loadLocal(id)) === 0) continue;
+        writeDashLedger(id, {
+          ...ledger,
+          dashboard: id,
+          currency: dashConfig(id).currency,
+        });
+        restored.push(id.toUpperCase());
+      }
+      await loadDashboardLedger(stayOn);
+      localStorage.setItem("daybook.restoreDismissed", "1");
+      await updateAddressBar({ preferHomescreen: true });
+      await updateDynamicManifest({ forcePayload: true });
+      renderAll();
+      syncRestorePanel();
+      closeModal("iosHome");
+      showToast(
+        restored.length
+          ? `Restored ${restored.join(" + ")} — tabs stay separate`
+          : "Backup had no expenses to restore"
+      );
+      return restored.length > 0;
+    }
+
+    // Old single-ledger file: import into the OPEN tab only.
+    // Never switch tabs and never wipe the other dashboard.
+    const targetDash = stayOn;
+    const fileDash = normalizeDash(
       dash ||
         payload.dashboard ||
-        (String(payload.currency || "").toUpperCase() === "INR" ? "inr" : activeDash)
+        (String(payload.currency || "").toUpperCase() === "INR" ? "inr" : "kwd")
     );
-    activeDash = resolvedDash;
-    state = normalizeState(payload, resolvedDash);
-    if (book && book !== "local") state.bookId = book;
-    else if (payload.bookId) state.bookId = payload.bookId;
-    state.budget = readBudget(state.budget, dashConfig(resolvedDash).defaultBudget);
-    ensureBookId();
-    state.updatedAt = Math.max(Number(state.updatedAt || 0), Date.now());
-    persistLocal({ allowEmpty: false });
+    const tagged = {
+      ...payload,
+      dashboard: targetDash,
+      currency: dashConfig(targetDash).currency,
+      bookId: book && book !== "local" ? book : payload.bookId || "",
+    };
+    const otherBook = bookIdForDash(otherDash(targetDash));
+    if (tagged.bookId && tagged.bookId === otherBook) {
+      tagged.bookId = mintBookId([otherBook]);
+    }
+    const written = writeDashLedger(targetDash, tagged, { mergeWithExisting: true });
+    state = written;
+    activeDash = targetDash;
+    localStorage.setItem(DASH_KEY, targetDash);
     localStorage.setItem("daybook.restoreDismissed", "1");
     await updateAddressBar({ preferHomescreen: true });
     await updateDynamicManifest({ forcePayload: true });
     renderAll();
     syncRestorePanel();
     closeModal("iosHome");
-    showToast(`Restored ${state.expenses.length} expenses · budget ${formatMoney(state.budget)}`);
+    const note =
+      fileDash !== targetDash
+        ? ` into ${dashConfig(targetDash).label} (file was ${fileDash.toUpperCase()})`
+        : ` into ${dashConfig(targetDash).label}`;
+    showToast(
+      `Imported ${expenseCount(state)} expenses${note} · other tab unchanged`
+    );
     return expenseCount(state) > 0;
   }
 
@@ -968,7 +1082,7 @@
       return false;
     }
     if (extracted.payload) {
-      if (expenseCount(extracted.payload) === 0) {
+      if (!backupHasExpenses(extracted.payload)) {
         showToast("That JSON has no expenses");
         return false;
       }
@@ -978,7 +1092,7 @@
       });
     }
     const payload = await decompressPayload(extracted.packed);
-    if (!payload || expenseCount(payload) === 0) {
+    if (!payload || !backupHasExpenses(payload)) {
       showToast("Could not read that backup — use Export/Import file instead");
       return false;
     }
@@ -988,11 +1102,36 @@
     });
   }
 
-  async function exportDaybookFile() {
+  function buildExportBundle() {
     persistLocal();
-    const payload = exportPayload();
-    const json = `${JSON.stringify(payload, null, 2)}\n`;
-    const filename = `daybook-${payload.dashboard || activeDash}-${payload.bookId || "backup"}.json`;
+    const current = exportPayload();
+    const kwd =
+      activeDash === "kwd" ? current : normalizeState(loadLocal("kwd"), "kwd");
+    const inr =
+      activeDash === "inr" ? current : normalizeState(loadLocal("inr"), "inr");
+    return {
+      version: 2,
+      exportedAt: Date.now(),
+      active: activeDash,
+      ledgers: {
+        kwd: {
+          ...kwd,
+          dashboard: "kwd",
+          currency: "KWD",
+        },
+        inr: {
+          ...inr,
+          dashboard: "inr",
+          currency: "INR",
+        },
+      },
+    };
+  }
+
+  async function exportDaybookFile() {
+    const bundle = buildExportBundle();
+    const json = `${JSON.stringify(bundle, null, 2)}\n`;
+    const filename = `daybook-both-${bundle.exportedAt || Date.now()}.json`;
     const file = new File([json], filename, { type: "application/json" });
 
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1000,9 +1139,9 @@
         await navigator.share({
           files: [file],
           title: "Daybook backup",
-          text: "Daybook expense backup file",
+          text: "Daybook Kuwait + India backup file",
         });
-        showToast("Share/save this file, then Import it on the Home Screen icon");
+        showToast("Saved Kuwait + India backup — Import restores each tab separately");
         if (isIOS) openModal("iosHome");
         return true;
       } catch (err) {
@@ -1019,7 +1158,7 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("Daybook file downloaded — Import it on the Home Screen icon");
+    showToast("Downloaded Kuwait + India backup file");
     if (isIOS) openModal("iosHome");
     return true;
   }
@@ -1030,6 +1169,10 @@
       const text = await file.text();
       const extracted = extractBackupFromText(text);
       if (extracted?.payload) {
+        if (!backupHasExpenses(extracted.payload)) {
+          showToast("That JSON has no expenses");
+          return false;
+        }
         return applyRestoredPayload(extracted.payload, {
           book: extracted.payload.bookId || "",
           dash: extracted.payload.dashboard || "",
@@ -1037,7 +1180,7 @@
       }
       if (extracted?.packed) {
         const payload = await decompressPayload(extracted.packed);
-        if (payload) {
+        if (payload && backupHasExpenses(payload)) {
           return applyRestoredPayload(payload, {
             book: extracted.book || payload.bookId || "",
             dash: extracted.dash || payload.dashboard || "",
@@ -2696,7 +2839,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=24", { updateViaCache: "none" })
+      .register("./sw.js?v=25", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
