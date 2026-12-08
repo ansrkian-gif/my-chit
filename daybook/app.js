@@ -177,8 +177,10 @@
     iosPasteInput: document.getElementById("iosPasteInput"),
     iosRestoreBtn: document.getElementById("iosRestoreBtn"),
     settingsImportBtn: document.getElementById("settingsImportBtn"),
+    settingsClearTabBtn: document.getElementById("settingsClearTabBtn"),
     settingsRefreshBtn: document.getElementById("settingsRefreshBtn"),
     bannerRefreshBtn: document.getElementById("bannerRefreshBtn"),
+    clearTabBtn: document.getElementById("clearTabBtn"),
     syncStatus: document.getElementById("syncStatus"),
     toast: document.getElementById("toast"),
   };
@@ -905,7 +907,16 @@
     let next = mergeWithExisting ? mergeLedgers(existing, incoming, id) : incoming;
     next = normalizeState(next, id);
     const otherBook = bookIdForDash(otherDash(id));
-    if (!next.bookId || next.bookId === "local" || next.bookId === otherBook) {
+    if (!mergeWithExisting) {
+      // Replace/clear must mint a fresh book id so old cloud/IDB snapshots
+      // for a contaminated book cannot merge themselves back in.
+      next.bookId = mintBookId([
+        otherBook,
+        existing.bookId,
+        incoming.bookId,
+        bookIdForDash(id),
+      ]);
+    } else if (!next.bookId || next.bookId === "local" || next.bookId === otherBook) {
       next.bookId =
         (existing.bookId && existing.bookId !== otherBook && existing.bookId !== "local"
           ? existing.bookId
@@ -957,75 +968,110 @@
     return expenseCount(payload) > 0;
   }
 
-  async function applyRestoredPayload(payload, { dash = "", book = "" } = {}) {
-    if (!payload || typeof payload !== "object") return false;
-    const stayOn = activeDash;
+  let importQuietUntil = 0;
 
-    // New format: both Kuwait and India in one file — restore each slot only.
-    if (isDualBackup(payload)) {
-      const restored = [];
-      for (const id of ["kwd", "inr"]) {
-        const ledger = payload.ledgers[id];
-        if (!ledger || typeof ledger !== "object") continue;
-        if (expenseCount(ledger) === 0 && expenseCount(loadLocal(id)) === 0) continue;
-        writeDashLedger(id, {
-          ...ledger,
-          dashboard: id,
-          currency: dashConfig(id).currency,
-        });
-        restored.push(id.toUpperCase());
-      }
-      await loadDashboardLedger(stayOn);
-      localStorage.setItem("daybook.restoreDismissed", "1");
-      await updateAddressBar({ preferHomescreen: true });
-      await updateDynamicManifest({ forcePayload: true });
-      renderAll();
-      syncRestorePanel();
-      closeModal("iosHome");
-      showToast(
-        restored.length
-          ? `Restored ${restored.join(" + ")} — tabs stay separate`
-          : "Backup had no expenses to restore"
-      );
-      return restored.length > 0;
-    }
+  function pauseCloudPull(ms = 60000) {
+    importQuietUntil = Date.now() + ms;
+  }
 
-    // Old single-ledger file: import into the OPEN tab only.
-    // Never switch tabs and never wipe the other dashboard.
-    const targetDash = stayOn;
-    const fileDash = normalizeDash(
-      dash ||
-        payload.dashboard ||
-        (String(payload.currency || "").toUpperCase() === "INR" ? "inr" : "kwd")
-    );
-    const tagged = {
-      ...payload,
-      dashboard: targetDash,
-      currency: dashConfig(targetDash).currency,
-      bookId: book && book !== "local" ? book : payload.bookId || "",
-    };
-    const otherBook = bookIdForDash(otherDash(targetDash));
-    if (tagged.bookId && tagged.bookId === otherBook) {
-      tagged.bookId = mintBookId([otherBook]);
-    }
-    const written = writeDashLedger(targetDash, tagged, { mergeWithExisting: true });
-    state = written;
-    activeDash = targetDash;
-    localStorage.setItem(DASH_KEY, targetDash);
+  async function showLedgerAfterImport(stayOn) {
+    // Do NOT call loadDashboardLedger here — it re-merges cloud/SW snapshots
+    // and can bring contaminated expenses right back after a clean import.
+    activeDash = normalizeDash(stayOn);
+    localStorage.setItem(DASH_KEY, activeDash);
+    state = normalizeState(loadLocal(activeDash), activeDash);
+    ensureBookId();
     localStorage.setItem("daybook.restoreDismissed", "1");
+    pauseCloudPull();
     await updateAddressBar({ preferHomescreen: true });
     await updateDynamicManifest({ forcePayload: true });
     renderAll();
     syncRestorePanel();
     closeModal("iosHome");
-    const note =
-      fileDash !== targetDash
-        ? ` into ${dashConfig(targetDash).label} (file was ${fileDash.toUpperCase()})`
-        : ` into ${dashConfig(targetDash).label}`;
+  }
+
+  function detectFileDash(payload, dashHint = "") {
+    if (dashHint === "kwd" || dashHint === "inr") return dashHint;
+    const marked = String(payload?.dashboard || "").toLowerCase();
+    if (marked === "kwd" || marked === "inr") return marked;
+    const currency = String(payload?.currency || "").toUpperCase();
+    if (currency === "INR") return "inr";
+    if (currency === "KWD") return "kwd";
+    return "";
+  }
+
+  async function applyRestoredPayload(payload, { dash = "", book = "" } = {}) {
+    if (!payload || typeof payload !== "object") return false;
+    const stayOn = activeDash;
+
+    // New format: both Kuwait and India in one file — replace each non-empty slot.
+    if (isDualBackup(payload)) {
+      const restored = [];
+      for (const id of ["kwd", "inr"]) {
+        const ledger = payload.ledgers[id];
+        if (!ledger || typeof ledger !== "object") continue;
+        if (expenseCount(ledger) === 0) continue;
+        writeDashLedger(
+          id,
+          {
+            ...ledger,
+            dashboard: id,
+            currency: dashConfig(id).currency,
+          },
+          { mergeWithExisting: false }
+        );
+        restored.push(
+          `${id.toUpperCase()} ${expenseCount(ledger)}`
+        );
+      }
+      await showLedgerAfterImport(stayOn);
+      showToast(
+        restored.length
+          ? `Replaced ${restored.join(" · ")} — tabs stay separate`
+          : "Backup had no expenses to restore"
+      );
+      return restored.length > 0;
+    }
+
+    // Old single-ledger file:
+    // - If the file clearly belongs to Kuwait or India, restore THAT tab only.
+    // - Otherwise restore into the open tab.
+    // Always REPLACE (no merge) so contaminated history cannot stick around.
+    const fileDash = detectFileDash(payload, normalizeDash(dash || ""));
+    const targetDash = fileDash || stayOn;
+    const tagged = {
+      ...payload,
+      dashboard: targetDash,
+      currency: dashConfig(targetDash).currency,
+      // bookId is reminted inside writeDashLedger(replace) so old cloud mixes stay out.
+      bookId: book && book !== "local" ? book : payload.bookId || "",
+      expenses: cloneExpenses(payload.expenses),
+    };
+    writeDashLedger(targetDash, tagged, { mergeWithExisting: false });
+    await showLedgerAfterImport(targetDash === stayOn ? stayOn : targetDash);
+    const kwdN = expenseCount(loadLocal("kwd"));
+    const inrN = expenseCount(loadLocal("inr"));
     showToast(
-      `Imported ${expenseCount(state)} expenses${note} · other tab unchanged`
+      `Replaced ${dashConfig(targetDash).label} with ${expenseCount(loadLocal(targetDash))} expenses · KWD ${kwdN} / INR ${inrN}`
     );
-    return expenseCount(state) > 0;
+    return expenseCount(loadLocal(targetDash)) > 0;
+  }
+
+  async function clearActiveDashboard() {
+    const id = activeDash;
+    const otherBook = bookIdForDash(otherDash(id));
+    const blank = {
+      ...defaultState(id),
+      bookId: mintBookId([otherBook]),
+      updatedAt: Date.now(),
+    };
+    writeDashLedger(id, blank, { mergeWithExisting: false });
+    state = blank;
+    pauseCloudPull();
+    await updateAddressBar({ preferHomescreen: true });
+    renderAll();
+    syncRestorePanel();
+    showToast(`${dashConfig(id).label} tab cleared — Import your correct file now`);
   }
 
   function extractBackupFromText(raw) {
@@ -1241,12 +1287,17 @@
   }
 
   async function refreshFromCloud({ render = true } = {}) {
+    if (Date.now() < importQuietUntil) return false;
     const dashId = activeDash;
     const bookId = state.bookId || localStorage.getItem(bookKey(dashId)) || "";
     if (!bookId) return false;
+    // Never pull the other dashboard's cloud book into this tab.
+    const otherBook = bookIdForDash(otherDash(dashId));
+    if (otherBook && bookId === otherBook) return false;
     try {
       const remote = await loadFromGithub(bookId, dashId);
       if (!remote) return false;
+      if (!payloadMatchesDash(remote, dashId)) return false;
       const changed = applyPayload(remote, { force: false, dashId });
       if (changed && render && !booting) renderAll();
       return changed;
@@ -1358,9 +1409,17 @@
     if (expectedDash === activeDash) setSyncStatus("Cloud backup: saving…");
     try {
       // Merge with the latest cloud copy first so a partial device never
-      // wipes history that still only exists remotely.
-      const remote = await loadFromGithub(payload.bookId, expectedDash);
-      if (remote && payloadMatchesDash(remote, expectedDash)) {
+      // wipes history that still only exists remotely. Skip during import
+      // quiet so a contaminated remote cannot undo a replace import.
+      const remote =
+        Date.now() < importQuietUntil
+          ? null
+          : await loadFromGithub(payload.bookId, expectedDash);
+      if (
+        remote &&
+        payloadMatchesDash(remote, expectedDash) &&
+        String(remote.bookId || payload.bookId) === String(payload.bookId || "")
+      ) {
         const merged = mergeLedgers(remote, payload, expectedDash);
         // Only write back into the live UI when this dashboard is still open.
         if (
@@ -2264,6 +2323,18 @@
     const local = loadLocal(dashId);
     const priorCount = expenseCount(local);
     const priorBudget = Number(local.budget || 0);
+
+    // After a replace import/clear, trust the local tab only. Merging IDB/cloud
+    // snapshots here was bringing mixed Kuwait/India expenses back.
+    if (Date.now() < importQuietUntil && priorCount >= 0 && !packed && !bookFromUrl) {
+      state = normalizeState(local, dashId);
+      ensureBookId();
+      state.currency = dashConfig(dashId).currency;
+      state.dashboard = dashId;
+      persistLocal({ allowEmpty: priorCount === 0 });
+      return;
+    }
+
     const idbSnap = normalizeState(await idbGet(`snapshot:${dashId}`), dashId);
     const legacySnap =
       dashId === "kwd" ? normalizeState(await idbGet("snapshot"), dashId) : null;
@@ -2278,14 +2349,36 @@
     }
     const localBackup = readBackupSnapshot(dashId, bookFromUrl);
 
-    let best =
-      pickNewer(
-        pickNewer(
-          pickNewer(pickNewer(local, idbSnap), legacySnap),
-          legacyLocal
-        ),
-        localBackup
-      ) || defaultState(dashId);
+    // Prefer same-book snapshots. Never union hard-coded legacy cloud books
+    // into a ledger that already has its own expenses.
+    const ownedBookEarly = bookIdForDash(dashId);
+    const foreignBookEarly = bookIdForDash(otherDash(dashId));
+    const sameBookOnly = (snap) => {
+      if (!snap || expenseCount(snap) === 0) return null;
+      if (!payloadMatchesDash(snap, dashId)) return null;
+      const snapBook = String(snap.bookId || "");
+      if (foreignBookEarly && snapBook === foreignBookEarly) return null;
+      if (ownedBookEarly && snapBook && snapBook !== ownedBookEarly) return null;
+      return snap;
+    };
+
+    let best = local || defaultState(dashId);
+    for (const snap of [idbSnap, legacySnap, legacyLocal, localBackup]) {
+      const safe = sameBookOnly(snap);
+      if (!safe) continue;
+      // Local already has expenses: only adopt a newer same-book snapshot,
+      // do not union every historic cache (that re-introduces mixed rows).
+      if (expenseCount(best) > 0) {
+        if (
+          String(safe.bookId || "") === String(best.bookId || ownedBookEarly || "") &&
+          Number(safe.updatedAt || 0) > Number(best.updatedAt || 0)
+        ) {
+          best = normalizeState(safe, dashId);
+        }
+      } else {
+        best = pickNewer(best, safe) || best;
+      }
+    }
 
     const ownedBook = bookIdForDash(dashId);
     const foreignBook = bookIdForDash(otherDash(dashId));
@@ -2307,13 +2400,11 @@
     if (storedBook) best.bookId = storedBook;
     else if (!(best.bookId && best.bookId !== foreignBook)) best.bookId = "";
 
-    const candidateBooks = [
-      storedBook,
-      bookFromUrl,
-      ownedBook,
-      best.bookId,
-      dashId === "kwd" ? "2b1d159a02e1" : "",
-    ].filter((id, index, all) => id && id !== foreignBook && all.indexOf(id) === index);
+    // Only the active/owned book — never hard-coded historic Kuwait ids
+    // (those remain last-chance when the tab is empty).
+    const candidateBooks = [storedBook, bookFromUrl, ownedBook, best.bookId].filter(
+      (bid, index, all) => bid && bid !== foreignBook && all.indexOf(bid) === index
+    );
 
     for (const candidate of candidateBooks) {
       const scoped = normalizeState(
@@ -2326,11 +2417,23 @@
           : null;
       const exported = normalizeState(await idbGet(`export:${candidate}`), dashId);
       const backup = readBackupSnapshot(dashId, candidate);
-      best =
-        pickNewer(
-          pickNewer(pickNewer(pickNewer(best, scoped), legacyBook), exported),
-          backup
-        ) || best;
+      for (const snap of [scoped, legacyBook, exported, backup]) {
+        if (!snap || expenseCount(snap) === 0) continue;
+        if (!payloadMatchesDash(snap, dashId)) continue;
+        if (expenseCount(best) > 0) {
+          if (
+            String(snap.bookId || candidate) === String(best.bookId || candidate) &&
+            Number(snap.updatedAt || 0) > Number(best.updatedAt || 0)
+          ) {
+            best = normalizeState(
+              { ...snap, bookId: best.bookId || snap.bookId || candidate },
+              dashId
+            );
+          }
+        } else {
+          best = pickNewer(best, snap) || best;
+        }
+      }
     }
 
     state = normalizeState(best, dashId);
@@ -2353,30 +2456,32 @@
       }
     }
 
-    // Always try the URL book and the active book against cloud / backups.
-    for (const candidate of candidateBooks) {
-      if (!candidate) continue;
-      try {
-        const remote = await loadFromGithub(candidate, dashId);
-        if (remote) {
-          if (!state.bookId || expenseCount(state) === 0) state.bookId = candidate;
-          applyPayload(remote, {
-            force: expenseCount(state) === 0,
-            dashId,
-          });
+    // Cloud pull only for the owned/url book — and never during import quiet.
+    if (Date.now() >= importQuietUntil) {
+      for (const candidate of candidateBooks) {
+        if (!candidate) continue;
+        try {
+          const remote = await loadFromGithub(candidate, dashId);
+          if (remote && payloadMatchesDash(remote, dashId)) {
+            if (!state.bookId || expenseCount(state) === 0) state.bookId = candidate;
+            applyPayload(remote, {
+              force: expenseCount(state) === 0,
+              dashId,
+            });
+          }
+        } catch {
+          // ignore offline / missing remote
         }
-      } catch {
-        // ignore offline / missing remote
       }
     }
 
     // Last-chance restore: known Kuwait book in cloud if this device went blank.
-    if (dashId === "kwd" && expenseCount(state) === 0) {
+    if (dashId === "kwd" && expenseCount(state) === 0 && Date.now() >= importQuietUntil) {
       for (const fallbackBook of ["2b1d159a02e1", "051a12d91711"]) {
         if (fallbackBook === bookIdForDash("inr")) continue;
         try {
           const remote = await loadFromGithub(fallbackBook, "kwd");
-          if (remote && expenseCount(remote) > 0) {
+          if (remote && expenseCount(remote) > 0 && payloadMatchesDash(remote, "kwd")) {
             state.bookId = fallbackBook;
             applyPayload(remote, { force: true, dashId: "kwd" });
             break;
@@ -2575,12 +2680,22 @@
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
   els.settingsExportBtn?.addEventListener("click", () => exportDaybookFile());
   els.settingsImportBtn?.addEventListener("click", () => openImportPicker());
+  els.settingsClearTabBtn?.addEventListener("click", () => {
+    if (window.confirm(`Clear all expenses on the ${dashConfig().label} tab only?`)) {
+      clearActiveDashboard();
+    }
+  });
   els.settingsRefreshBtn?.addEventListener("click", () => refreshHomeScreenApp());
   els.bannerRefreshBtn?.addEventListener("click", () => refreshHomeScreenApp());
   els.prepareHomeBtn?.addEventListener("click", () => prepareHomescreenIcon());
   els.exportFileBtn?.addEventListener("click", () => exportDaybookFile());
   els.importFileBtn?.addEventListener("click", () => openImportPicker());
   els.topImportBtn?.addEventListener("click", () => openImportPicker());
+  els.clearTabBtn?.addEventListener("click", () => {
+    if (window.confirm(`Clear all expenses on the ${dashConfig().label} tab only?`)) {
+      clearActiveDashboard();
+    }
+  });
   els.refreshAppBtn?.addEventListener("click", () => refreshHomeScreenApp());
   els.dismissRestoreBtn?.addEventListener("click", () => dismissRestorePanel());
   els.importFileInput?.addEventListener("change", async (event) => {
@@ -2839,7 +2954,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=25", { updateViaCache: "none" })
+      .register("./sw.js?v=26", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(

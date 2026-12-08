@@ -248,7 +248,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=25" />
+  <link rel="stylesheet" href="styles.css?v=26" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -259,7 +259,7 @@
       <div>
         <h2 id="restoreTitle">Import your Chrome Daybook</h2>
         <p id="restoreHelp">
-          Export saves Kuwait + India together. Import on a tab only updates that tab (or both from a new dual file). Tap Refresh for app updates.
+          If expenses look mixed: Clear this tab, then Import the correct file. A Kuwait file restores Kuwait only; an India file restores India only. New Export files include both.
         </p>
       </div>
       <button type="button" class="ghost-btn" id="dismissRestoreBtn" aria-label="Hide import panel">Hide</button>
@@ -268,6 +268,7 @@
       <button type="button" class="primary-btn" id="importFileBtn">Import Daybook file</button>
       <button type="button" class="ghost-btn" id="exportFileBtn">Export Daybook file</button>
       <button type="button" class="ghost-btn" id="clipboardRestoreBtn">Paste from clipboard</button>
+      <button type="button" class="ghost-btn" id="clearTabBtn">Clear this tab</button>
     </div>
     <input id="importFileInput" class="file-input-real" type="file" accept="application/json,.json,text/plain,text/*,*" />
     <label class="field">
@@ -521,8 +522,9 @@
           <button type="button" class="ghost-btn" id="copySyncBtn">Copy backup link</button>
           <button type="button" class="ghost-btn" id="settingsExportBtn">Export Daybook file</button>
           <button type="button" class="ghost-btn" id="settingsImportBtn">Import Daybook file</button>
+          <button type="button" class="ghost-btn" id="settingsClearTabBtn">Clear this tab only</button>
           <button type="button" class="ghost-btn" id="settingsRefreshBtn">Refresh app / load updates</button>
-          <p class="sync-help">iPhone Home Screen tip: recreate the icon only if Refresh does not pick up a new version. For new expenses from Chrome, Export then Import again.</p>
+          <p class="sync-help">Import replaces the matching tab from the file (Kuwait file → Kuwait, India file → India). Use Clear this tab if expenses look mixed, then Import again. Refresh only updates app code.</p>
           <p class="sync-status" id="syncStatus">Cloud backup: checking…</p>
         </div>
         <label class="field">
@@ -568,6 +570,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=25" defer></script>
+  <script src="app.js?v=26" defer></script>
 </body>
 </html>
