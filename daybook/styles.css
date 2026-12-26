@@ -24,6 +24,9 @@
 
 html, body {
   min-height: 100%;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 body {
@@ -32,6 +35,9 @@ body {
   background: var(--ink);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
 }
 
 button, input, select {
@@ -249,8 +255,8 @@ button, input, select {
 
 .meter-stats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.75rem;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 0.55rem;
 }
 
 .meter-stats > div,
@@ -265,6 +271,10 @@ button, input, select {
 .stat-value {
   font-size: 1.25rem;
   margin-top: 0.2rem;
+}
+
+.stat-label {
+  white-space: nowrap;
 }
 
 .panel {
@@ -393,6 +403,7 @@ button, input, select {
   background: rgba(7, 19, 31, 0.55);
   padding: 0.85rem 0.95rem;
   outline: none;
+  font-size: 16px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -796,12 +807,12 @@ body.modal-open .toast {
 
 .chart-frame {
   min-height: 180px;
+  overflow: hidden;
 }
 
 .chart-frame-category {
-  min-height: 240px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  min-height: 168px;
+  overflow: hidden;
 }
 
 .chart-frame svg {
@@ -811,7 +822,8 @@ body.modal-open .toast {
 }
 
 .chart-frame-category svg {
-  min-width: 280px;
+  width: 100%;
+  min-width: 0;
 }
 
 .chart-empty {
@@ -830,8 +842,120 @@ body.modal-open .toast {
   transition: opacity 0.2s ease;
 }
 
-.category-bar:hover {
+.category-bar:hover,
+.category-hit:hover .category-bar {
   opacity: 0.88;
+}
+
+.category-hit {
+  cursor: pointer;
+}
+
+.category-list {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+}
+
+.category-row {
+  display: grid;
+  gap: 0.35rem;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(7, 19, 31, 0.5);
+  color: inherit;
+  padding: 0.65rem 0.75rem;
+  cursor: pointer;
+}
+
+.category-row:active {
+  background: rgba(61, 155, 143, 0.16);
+}
+
+.category-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.category-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.category-row-name i {
+  width: 0.62rem;
+  height: 0.62rem;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.category-row-amt {
+  color: var(--sand);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.category-row-track {
+  display: block;
+  height: 0.38rem;
+  border-radius: 999px;
+  background: rgba(238, 245, 244, 0.08);
+  overflow: hidden;
+}
+
+.category-row-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.category-sheet {
+  max-height: min(82dvh, 720px);
+  overflow: auto;
+}
+
+.category-modal-total {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  margin: 0.2rem 0 0.85rem;
+}
+
+.subcategory-list {
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.subcategory-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.2rem 0.75rem;
+  padding: 0.75rem 0.8rem;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(7, 19, 31, 0.45);
+}
+
+.subcategory-item .title { font-weight: 600; }
+.subcategory-item .amount {
+  font-family: var(--font-display);
+  font-weight: 700;
+  justify-self: end;
+}
+.subcategory-item .meta {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.78rem;
 }
 
 .history-item {
@@ -999,4 +1123,136 @@ body.modal-open .toast {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* iPhone 14 Pro Max and similar phones: lock layout to the screen width. */
+@media (max-width: 480px) {
+  :root {
+    --radius: 16px;
+  }
+
+  .topbar {
+    gap: 0.45rem;
+    padding: calc(0.45rem + var(--safe-top)) 0.7rem 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .brand-mark {
+    width: 1.85rem;
+    height: 1.85rem;
+    border-radius: 0.7rem;
+  }
+
+  .brand-name { font-size: 0.95rem; }
+  .brand-date { font-size: 0.72rem; }
+
+  .topbar-actions {
+    gap: 0.3rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .dash-btn {
+    padding: 0.32rem 0.5rem;
+    font-size: 0.72rem;
+  }
+
+  .topbar .ghost-btn,
+  .topbar .primary-btn {
+    padding: 0.32rem 0.55rem;
+    font-size: 0.74rem;
+  }
+
+  .restore-panel-top {
+    margin: calc(0.25rem + var(--safe-top)) 0.6rem 0.45rem;
+    padding: 0.7rem 0.75rem 0.8rem;
+  }
+
+  .restore-panel h2 { font-size: 1rem; }
+  .restore-panel p { font-size: 0.78rem; }
+
+  .shell {
+    width: 100%;
+    max-width: 100%;
+    padding: 0.65rem 0.7rem calc(1.1rem + var(--safe-bot));
+    gap: 0.65rem;
+  }
+
+  .hero {
+    padding: 0.15rem 0 0;
+  }
+
+  .hero-title {
+    font-size: 1.35rem;
+    line-height: 1.05;
+    margin-bottom: 0.2rem;
+  }
+
+  .hero-sub {
+    display: none;
+  }
+
+  .eyebrow { margin-bottom: 0.2rem; }
+
+  .meter {
+    grid-template-columns: 108px 1fr;
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  .meter-ring {
+    width: 108px;
+    margin: 0;
+  }
+
+  .meter-amount { font-size: 1.05rem; }
+  .meter-kicker,
+  .meter-meta,
+  .stat-label { font-size: 0.66rem; }
+
+  .meter-stats > div {
+    padding: 0.5rem 0.45rem;
+    border-radius: 12px;
+  }
+
+  .stat-value { font-size: 0.86rem; }
+  .stat-label { white-space: nowrap; }
+
+  .panel {
+    padding: 0.75rem 0.7rem 0.8rem;
+    box-shadow: none;
+  }
+
+  .panel-head { margin-bottom: 0.55rem; }
+  .panel-head h2,
+  .modal h2 { font-size: 1.05rem; }
+  .panel-head p,
+  .modal-lead { font-size: 0.78rem; }
+
+  .date-nav { gap: 0.35rem; }
+  .icon-btn { min-width: 2.2rem; }
+
+  .charts-grid { gap: 0.55rem; }
+  .chart-card { padding: 0.65rem; border-radius: 14px; }
+  .chart-head h3 { font-size: 0.95rem; }
+  .chart-frame { min-height: 110px; }
+  .chart-frame-category { min-height: 0; }
+  .chart-card { overflow: hidden; }
+
+  .expense-form { gap: 0.55rem; }
+  .field input,
+  .field select,
+  .amount-row { padding: 0.65rem 0.75rem; }
+  .choice-btn { padding: 0.62rem 0.5rem; font-size: 0.86rem; }
+  .primary-btn { padding: 0.78rem 1rem; }
+
+  .sync-banner {
+    margin: 0.45rem 0.7rem 0;
+    padding: 0.55rem 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .sync-banner p { font-size: 0.74rem; }
+
+  .category-row { padding: 0.55rem 0.6rem; }
 }

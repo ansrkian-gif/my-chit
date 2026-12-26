@@ -22,13 +22,14 @@
 
   const SHARED_CATEGORIES = [
     "Food",
+    "Poultry",
+    "Groceries",
     "Transport",
     "Shopping",
     "Bills",
     "Health",
     "Fun",
     "House Rent",
-    "Groceries",
     "Hospital and Medicine",
     "Loan repayment",
     "Electricity",
@@ -36,6 +37,24 @@
     "Laundry",
     "Other",
   ];
+
+  const SUBCATEGORIES = {
+    Food: ["Breakfast", "Lunch", "Dinner", "Snacks", "Coffee", "Restaurant", "Other"],
+    Poultry: ["Chicken", "Meat", "Eggs", "Mutton", "Fish", "Other"],
+    Groceries: ["Vegetables", "Fruits", "Dairy", "Rice", "Oil", "Spices", "Other"],
+    Transport: ["Taxi", "Fuel", "Metro", "Bus", "Parking", "Other"],
+    Shopping: ["Clothes", "Household", "Electronics", "Other"],
+    Bills: ["Phone", "Internet", "Water", "Other"],
+    Health: ["Doctor", "Medicine", "Lab", "Other"],
+    Fun: ["Movies", "Outing", "Games", "Other"],
+    "House Rent": ["Rent", "Maintenance", "Other"],
+    "Hospital and Medicine": ["Hospital", "Medicine", "Tests", "Other"],
+    "Loan repayment": ["EMI", "Interest", "Principal", "Other"],
+    Electricity: ["Bill", "Other"],
+    "Baby care": ["Diapers", "Milk", "Clothes", "Other"],
+    Laundry: ["Wash", "Iron", "Other"],
+    Other: ["Other"],
+  };
 
   const DASHBOARDS = {
     kwd: {
@@ -99,11 +118,14 @@
     spentToday: document.getElementById("spentToday"),
     spentSelectedLabel: document.getElementById("spentSelectedLabel"),
     spentMonth: document.getElementById("spentMonth"),
+    dailyLeft: document.getElementById("dailyLeft"),
     meterRing: document.getElementById("meterRing"),
     meterValue: document.getElementById("meterValue"),
     expenseForm: document.getElementById("expenseForm"),
     amountInput: document.getElementById("amountInput"),
     categoryInput: document.getElementById("categoryInput"),
+    subcategoryInput: document.getElementById("subcategoryInput"),
+    subcategoryList: document.getElementById("subcategoryList"),
     noteInput: document.getElementById("noteInput"),
     payByInput: document.getElementById("payByInput"),
     payByCash: document.getElementById("payByCash"),
@@ -124,9 +146,15 @@
     historyList: document.getElementById("historyList"),
     dayChart: document.getElementById("dayChart"),
     categoryChart: document.getElementById("categoryChart"),
+    categoryList: document.getElementById("categoryList"),
     dayChartLabel: document.getElementById("dayChartLabel"),
     categoryChartLabel: document.getElementById("categoryChartLabel"),
     chartsSub: document.getElementById("chartsSub"),
+    categoryModal: document.getElementById("categoryModal"),
+    categoryModalTitle: document.getElementById("categoryModalTitle"),
+    categoryModalLead: document.getElementById("categoryModalLead"),
+    categoryModalTotal: document.getElementById("categoryModalTotal"),
+    subcategoryBreakdown: document.getElementById("subcategoryBreakdown"),
     currencyPrefix: document.getElementById("currencyPrefix"),
     settingsCurrencyPrefix: document.getElementById("settingsCurrencyPrefix"),
     settingsBtn: document.getElementById("settingsBtn"),
@@ -199,8 +227,33 @@
   function cloneExpenses(list) {
     if (!Array.isArray(list)) return [];
     return list.map((expense) =>
-      expense && typeof expense === "object" ? { ...expense } : expense
+      expense && typeof expense === "object"
+        ? {
+            ...expense,
+            subcategory: String(expense.subcategory || "").trim(),
+          }
+        : expense
     );
+  }
+
+  function expenseSubcategory(expense) {
+    const sub = String(expense?.subcategory || "").trim();
+    if (sub) return sub;
+    const note = String(expense?.note || "").trim();
+    if (note) return note;
+    return "No subcategory";
+  }
+
+  function subcategoryOptions(category) {
+    const key = String(category || "Other");
+    const preset = SUBCATEGORIES[key] || SUBCATEGORIES.Other;
+    const used = new Set(preset);
+    for (const expense of state.expenses || []) {
+      if ((expense.category || "Other") !== key) continue;
+      const sub = String(expense.subcategory || "").trim();
+      if (sub) used.add(sub);
+    }
+    return [...used];
   }
 
   function payloadMatchesDash(payload, id = activeDash) {
@@ -474,6 +527,7 @@
         (newer.payBy || older.payBy) === "online"
           ? newer.cardType || older.cardType || "debit"
           : "",
+      subcategory: String(newer.subcategory || older.subcategory || "").trim(),
     };
   }
 
@@ -665,6 +719,7 @@
         x.payBy === "online" ? 1 : 0,
         x.cardType === "credit" ? 2 : x.cardType === "debit" ? 1 : 0,
         Number(x.createdAt || 0),
+        x.subcategory || "",
       ]),
     };
   }
@@ -691,6 +746,7 @@
         payBy: row[5] === 1 ? "online" : "cash",
         cardType: row[6] === 2 ? "credit" : row[6] === 1 ? "debit" : "",
         createdAt: Number(row[7] || 0),
+        subcategory: String(row[8] || "").trim(),
       })),
     };
   }
@@ -1734,6 +1790,7 @@
     if (which === "summary") return els.summaryModal;
     if (which === "edit") return els.editModal;
     if (which === "iosHome") return els.iosHomeModal;
+    if (which === "category") return els.categoryModal;
     return els.settingsModal;
   }
 
@@ -1742,7 +1799,8 @@
       !els.summaryModal.hidden ||
       !els.settingsModal.hidden ||
       (els.editModal && !els.editModal.hidden) ||
-      (els.iosHomeModal && !els.iosHomeModal.hidden);
+      (els.iosHomeModal && !els.iosHomeModal.hidden) ||
+      (els.categoryModal && !els.categoryModal.hidden);
     document.body.classList.toggle("modal-open", open);
     document.body.style.overflow = open ? "hidden" : "";
   }
@@ -1819,9 +1877,13 @@
     els.remainingMeta.textContent = `of ${formatMoney(state.budget)}`;
     els.spentToday.textContent = formatMoney(selectedSpend, false);
     els.spentMonth.textContent = formatMoney(monthSpend, false);
+    if (els.dailyLeft) {
+      const dailyPace = remaining / daysLeftInMonth(viewDate);
+      els.dailyLeft.textContent = formatMoney(dailyPace, false);
+    }
     if (els.spentSelectedLabel) {
       els.spentSelectedLabel.textContent =
-        viewDate === toISODate() ? "Spent today" : "Spent this day";
+        viewDate === toISODate() ? "Today" : "This day";
     }
   }
 
@@ -1862,7 +1924,9 @@
       .map(
         (e) => `
       <li class="expense-item">
-        <span class="title">${escapeHtml(e.category)}${e.note ? ` · ${escapeHtml(e.note)}` : ""}</span>
+        <span class="title">${escapeHtml(e.category)}${
+          e.subcategory ? ` · ${escapeHtml(e.subcategory)}` : ""
+        }${e.note ? ` · ${escapeHtml(e.note)}` : ""}</span>
         <span class="amount">${formatMoney(e.amount)}</span>
         <span class="meta">${formatTime(e.createdAt)} · ${escapeHtml(paymentLabel(e))}</span>
         <span class="item-actions">
@@ -2047,7 +2111,7 @@
     if (els.dayChartLabel) els.dayChartLabel.textContent = monthLabel;
     if (els.chartsSub) {
       const dash = dashConfig();
-      els.chartsSub.textContent = `${dash.label} · ${monthLabel}. Category bars are month totals for this dashboard only.`;
+      els.chartsSub.textContent = `${dash.label} · ${monthLabel}. Tap a category to see subcategory spend for the whole month.`;
     }
 
     if (max <= 0) {
@@ -2056,7 +2120,7 @@
     }
 
     const width = 320;
-    const height = 170;
+    const height = 148;
     const padL = 8;
     const padR = 8;
     const padT = 12;
@@ -2152,6 +2216,7 @@
 
     if (!items.length) {
       els.categoryChart.innerHTML = `<p class="chart-empty">No category spend in this month yet.</p>`;
+      if (els.categoryList) els.categoryList.innerHTML = "";
       return;
     }
 
@@ -2165,17 +2230,16 @@
     const total = rows.reduce((acc, [, v]) => acc + v, 0);
 
     const count = rows.length;
-    const barSlot = Math.max(36, Math.min(56, Math.floor(280 / Math.max(count, 1))));
-    const width = Math.max(320, count * barSlot + 48);
-    const height = 220;
-    const padL = 12;
-    const padR = 12;
-    const padT = 28;
-    const padB = 52;
+    const width = 360;
+    const height = 168;
+    const padL = 8;
+    const padR = 8;
+    const padT = 22;
+    const padB = 40;
     const chartW = width - padL - padR;
     const chartH = height - padT - padB;
-    const gap = Math.max(8, chartW / count / 5);
-    const barW = Math.max(14, chartW / count - gap);
+    const gap = Math.max(4, chartW / count / 6);
+    const barW = Math.max(10, chartW / count - gap);
 
     const bars = rows
       .map(([category, amount], index) => {
@@ -2183,20 +2247,22 @@
         const x = padL + index * (barW + gap) + gap / 2;
         const y = padT + chartH - h;
         const pct = total > 0 ? Math.round((amount / total) * 100) : 0;
-        const labelLines = wrapCategoryLabel(category, barW > 40 ? 11 : 8);
+        const labelLines = wrapCategoryLabel(category, barW > 36 ? 10 : 7);
         const label = labelLines
           .map(
             (line, lineIndex) =>
-              `<text x="${x + barW / 2}" y="${height - 34 + lineIndex * 11}" text-anchor="middle" fill="#d8c4a4" font-size="9">${escapeHtml(line)}</text>`
+              `<text x="${x + barW / 2}" y="${height - 24 + lineIndex * 10}" text-anchor="middle" fill="#d8c4a4" font-size="8">${escapeHtml(line)}</text>`
           )
           .join("");
         return `
-          <rect class="category-bar" x="${x}" y="${y}" width="${barW}" height="${h}"
-            rx="6" fill="${categoryColor(index)}">
-            <title>${escapeHtml(category)}: ${formatMoney(amount)} (${pct}%)</title>
-          </rect>
-          <text x="${x + barW / 2}" y="${y - 8}" text-anchor="middle" fill="#eef5f4" font-size="10" font-weight="600">${escapeHtml(formatChartAmount(amount))}</text>
-          ${label}
+          <g class="category-hit" data-category="${escapeHtml(category)}" role="button" tabindex="0">
+            <rect class="category-bar" x="${x}" y="${y}" width="${barW}" height="${h}"
+              rx="5" fill="${categoryColor(index)}">
+              <title>${escapeHtml(category)}: ${formatMoney(amount)} (${pct}%)</title>
+            </rect>
+            <text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" fill="#eef5f4" font-size="9" font-weight="600">${escapeHtml(formatChartAmount(amount))}</text>
+            ${label}
+          </g>
         `;
       })
       .join("");
@@ -2207,8 +2273,71 @@
           stroke="rgba(214,232,236,0.16)" />
         ${bars}
       </svg>
-      <p class="chart-total">Month total · ${formatMoney(total)}</p>
+      <p class="chart-total">Month total · ${formatMoney(total)} · tap a category</p>
     `;
+
+    if (els.categoryList) {
+      els.categoryList.innerHTML = rows
+        .map(([category, amount], index) => {
+          const pct = total > 0 ? Math.round((amount / total) * 100) : 0;
+          const share = max > 0 ? Math.max(8, Math.round((amount / max) * 100)) : 0;
+          return `
+            <button type="button" class="category-row" data-category="${escapeHtml(category)}">
+              <span class="category-row-top">
+                <span class="category-row-name"><i style="background:${categoryColor(index)}"></i>${escapeHtml(category)}</span>
+                <span class="category-row-amt">${formatMoney(amount)} · ${pct}%</span>
+              </span>
+              <span class="category-row-track"><span class="category-row-fill" style="width:${share}%;background:${categoryColor(index)}"></span></span>
+            </button>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  function openCategoryBreakdown(category) {
+    const name = String(category || "Other");
+    const ym = monthKey(viewDate || toISODate());
+    const items = expensesForMonth(ym).filter((e) => (e.category || "Other") === name);
+    const monthLabel = parseISODate(viewDate || toISODate()).toLocaleDateString("en-GB", {
+      month: "long",
+      year: "numeric",
+    });
+    const total = sum(items);
+    const bySub = new Map();
+    for (const expense of items) {
+      const key = expenseSubcategory(expense);
+      const prev = bySub.get(key) || { amount: 0, count: 0 };
+      prev.amount += Number(expense.amount || 0);
+      prev.count += 1;
+      bySub.set(key, prev);
+    }
+    const rows = [...bySub.entries()].sort((a, b) => b[1].amount - a[1].amount);
+
+    if (els.categoryModalTitle) els.categoryModalTitle.textContent = name;
+    if (els.categoryModalLead) {
+      els.categoryModalLead.textContent = `${monthLabel} · ${items.length} expense${items.length === 1 ? "" : "s"}`;
+    }
+    if (els.categoryModalTotal) els.categoryModalTotal.textContent = formatMoney(total);
+    if (els.subcategoryBreakdown) {
+      if (!rows.length) {
+        els.subcategoryBreakdown.innerHTML = `<li class="empty">No spend in this category this month.</li>`;
+      } else {
+        els.subcategoryBreakdown.innerHTML = rows
+          .map(([sub, info]) => {
+            const pct = total > 0 ? Math.round((info.amount / total) * 100) : 0;
+            return `
+              <li class="subcategory-item">
+                <span class="title">${escapeHtml(sub)}</span>
+                <span class="amount">${formatMoney(info.amount)}</span>
+                <span class="meta">${info.count} entr${info.count === 1 ? "y" : "ies"} · ${pct}%</span>
+              </li>
+            `;
+          })
+          .join("");
+      }
+    }
+    openModal("category");
   }
 
   function renderCharts() {
@@ -2240,6 +2369,14 @@
       .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
       .join("");
     els.categoryInput.value = categories.includes(current) ? current : "Other";
+    fillSubcategoryOptions(els.categoryInput.value);
+  }
+
+  function fillSubcategoryOptions(category = "Other") {
+    if (!els.subcategoryList) return;
+    els.subcategoryList.innerHTML = subcategoryOptions(category)
+      .map((name) => `<option value="${escapeHtml(name)}"></option>`)
+      .join("");
   }
 
   function syncDashboardUi() {
@@ -2529,6 +2666,7 @@
       id: uid(),
       amount: Number(payload.amount),
       category: payload.category,
+      subcategory: String(payload.subcategory || "").trim(),
       note: payload.note.trim(),
       date: payload.date,
       payBy: payload.payBy === "online" ? "online" : "cash",
@@ -2591,6 +2729,7 @@
     addExpense({
       amount,
       category: els.categoryInput.value,
+      subcategory: els.subcategoryInput?.value || "",
       note: els.noteInput.value,
       date: els.dateInput.value || viewDate || toISODate(),
       payBy,
@@ -2599,9 +2738,24 @@
     els.expenseForm.reset();
     els.dateInput.value = viewDate || toISODate();
     els.categoryInput.value = "Other";
+    fillCategoryOptions("Other");
+    if (els.subcategoryInput) els.subcategoryInput.value = "";
     resetPayByFields();
     els.amountInput.focus();
   });
+
+  els.categoryInput?.addEventListener("change", () => {
+    fillSubcategoryOptions(els.categoryInput.value);
+  });
+
+  function handleCategoryTap(event) {
+    const hit = event.target.closest("[data-category]");
+    if (!hit) return;
+    openCategoryBreakdown(hit.getAttribute("data-category"));
+  }
+
+  els.categoryChart?.addEventListener("click", handleCategoryTap);
+  els.categoryList?.addEventListener("click", handleCategoryTap);
 
   els.todayList.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-action][data-id]");
@@ -2954,7 +3108,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=26", { updateViaCache: "none" })
+      .register("./sw.js?v=27", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
