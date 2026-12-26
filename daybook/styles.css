@@ -1013,6 +1013,12 @@ body.modal-open .toast {
   animation: sheetUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.edit-sheet {
+  max-height: min(92vh, 760px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .summary-sheet {
   overflow: hidden;
 }

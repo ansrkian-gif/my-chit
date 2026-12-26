@@ -248,7 +248,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=27" />
+  <link rel="stylesheet" href="styles.css?v=28" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -484,14 +484,34 @@
     </div>
   </div>
 
-  <!-- Edit expense payment -->
+  <!-- Edit expense -->
   <div class="modal-root" id="editModal" hidden>
     <div class="modal-backdrop" data-close="edit"></div>
-    <div class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="editTitle">
-      <h2 id="editTitle">Edit payment</h2>
-      <p class="modal-lead" id="editExpenseSummary">Choose how this expense was paid.</p>
+    <div class="modal sheet edit-sheet" role="dialog" aria-modal="true" aria-labelledby="editTitle">
+      <h2 id="editTitle">Edit expense</h2>
+      <p class="modal-lead" id="editExpenseSummary">Change amount, category, subcategory, payment, or date.</p>
       <form id="editForm" class="expense-form">
         <input type="hidden" id="editExpenseId" value="" />
+        <label class="field">
+          <span>Amount</span>
+          <div class="amount-row">
+            <span class="currency-prefix" id="editCurrencyPrefix">KWD</span>
+            <input id="editAmountInput" name="editAmount" type="number" inputmode="decimal" step="0.001" min="0.001" placeholder="0.000" required />
+          </div>
+        </label>
+        <label class="field">
+          <span>Category</span>
+          <select id="editCategoryInput" name="editCategory" required></select>
+        </label>
+        <label class="field">
+          <span>Subcategory <em>(optional)</em></span>
+          <input id="editSubcategoryInput" name="editSubcategory" type="text" maxlength="40" list="editSubcategoryList" placeholder="Chicken, lunch, taxi…" />
+          <datalist id="editSubcategoryList"></datalist>
+        </label>
+        <label class="field">
+          <span>Note <em>(optional)</em></span>
+          <input id="editNoteInput" name="editNote" type="text" maxlength="80" placeholder="Coffee, taxi, groceries…" />
+        </label>
         <div class="field pay-fieldset">
           <span id="editPayByLabel">Paid by</span>
           <input type="hidden" id="editPayByInput" name="editPayBy" value="cash" />
@@ -508,9 +528,13 @@
             <button type="button" class="choice-btn" id="editCardCredit" data-card-type="credit" aria-pressed="false">Credit card</button>
           </div>
         </div>
+        <label class="field">
+          <span>Date</span>
+          <input id="editDateInput" name="editDate" type="date" required />
+        </label>
         <div class="edit-actions">
           <button type="button" class="ghost-btn" data-close="edit">Cancel</button>
-          <button type="submit" class="primary-btn">Save payment</button>
+          <button type="submit" class="primary-btn">Save changes</button>
         </div>
       </form>
     </div>
@@ -593,6 +617,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=27" defer></script>
+  <script src="app.js?v=28" defer></script>
 </body>
 </html>

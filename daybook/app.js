@@ -168,6 +168,13 @@
     editForm: document.getElementById("editForm"),
     editExpenseId: document.getElementById("editExpenseId"),
     editExpenseSummary: document.getElementById("editExpenseSummary"),
+    editAmountInput: document.getElementById("editAmountInput"),
+    editCurrencyPrefix: document.getElementById("editCurrencyPrefix"),
+    editCategoryInput: document.getElementById("editCategoryInput"),
+    editSubcategoryInput: document.getElementById("editSubcategoryInput"),
+    editSubcategoryList: document.getElementById("editSubcategoryList"),
+    editNoteInput: document.getElementById("editNoteInput"),
+    editDateInput: document.getElementById("editDateInput"),
     editPayByInput: document.getElementById("editPayByInput"),
     editPayByCash: document.getElementById("editPayByCash"),
     editPayByOnline: document.getElementById("editPayByOnline"),
@@ -2020,14 +2027,44 @@
     }
   }
 
+  function fillEditCategoryOptions(preferred = "Other") {
+    if (!els.editCategoryInput) return;
+    const categories = dashConfig().categories.slice();
+    const current = preferred || els.editCategoryInput.value || "Other";
+    if (current && !categories.includes(current)) categories.push(current);
+    els.editCategoryInput.innerHTML = categories
+      .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      .join("");
+    els.editCategoryInput.value = categories.includes(current) ? current : "Other";
+    fillEditSubcategoryOptions(els.editCategoryInput.value);
+  }
+
+  function fillEditSubcategoryOptions(category = "Other") {
+    if (!els.editSubcategoryList) return;
+    els.editSubcategoryList.innerHTML = subcategoryOptions(category)
+      .map((name) => `<option value="${escapeHtml(name)}"></option>`)
+      .join("");
+  }
+
   function openEditExpense(id) {
     const expense = state.expenses.find((e) => e.id === id);
     if (!expense || !els.editModal) return;
+    const dash = dashConfig();
     if (els.editExpenseId) els.editExpenseId.value = expense.id;
     if (els.editExpenseSummary) {
-      const note = expense.note ? ` · ${expense.note}` : "";
-      els.editExpenseSummary.textContent = `${expense.category}${note} · ${formatMoney(expense.amount)}`;
+      els.editExpenseSummary.textContent = "Change amount, category, subcategory, payment, or date.";
     }
+    if (els.editCurrencyPrefix) els.editCurrencyPrefix.textContent = dash.currency;
+    if (els.editAmountInput) {
+      els.editAmountInput.step = dash.amountStep;
+      els.editAmountInput.min = dash.amountMin;
+      els.editAmountInput.placeholder = dash.amountPlaceholder;
+      els.editAmountInput.value = String(expense.amount ?? "");
+    }
+    fillEditCategoryOptions(expense.category || "Other");
+    if (els.editSubcategoryInput) els.editSubcategoryInput.value = expense.subcategory || "";
+    if (els.editNoteInput) els.editNoteInput.value = expense.note || "";
+    if (els.editDateInput) els.editDateInput.value = expense.date || viewDate || toISODate();
     if (els.editPayByInput) {
       els.editPayByInput.value = expense.payBy === "online" ? "online" : "cash";
     }
@@ -2037,22 +2074,34 @@
     }
     syncEditPayByUi();
     openModal("edit");
+    els.editAmountInput?.focus();
   }
 
-  async function saveEditedPayment() {
+  async function saveEditedExpense() {
     const id = els.editExpenseId?.value || "";
     const expense = state.expenses.find((e) => e.id === id);
     if (!expense) {
       showToast("Expense not found");
       return;
     }
+    const amount = Number(els.editAmountInput?.value);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showToast("Enter a valid amount");
+      return;
+    }
     const payBy = selectedEditPayBy();
+    expense.amount = amount;
+    expense.category = els.editCategoryInput?.value || expense.category || "Other";
+    expense.subcategory = String(els.editSubcategoryInput?.value || "").trim();
+    expense.note = String(els.editNoteInput?.value || "").trim();
+    expense.date = els.editDateInput?.value || expense.date;
     expense.payBy = payBy;
     expense.cardType = payBy === "online" ? selectedEditCardType() : "";
+    if (expense.date) viewDate = expense.date;
     await saveState();
     closeModal("edit");
     renderAll();
-    showToast("Payment updated");
+    showToast("Expense updated");
   }
 
   function renderHistory() {
@@ -2786,9 +2835,13 @@
     syncEditPayByUi();
   });
 
+  els.editCategoryInput?.addEventListener("change", () => {
+    fillEditSubcategoryOptions(els.editCategoryInput.value);
+  });
+
   els.editForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    saveEditedPayment();
+    saveEditedExpense();
   });
 
   els.viewDateInput?.addEventListener("change", () => {
@@ -3108,7 +3161,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=27", { updateViaCache: "none" })
+      .register("./sw.js?v=28", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
