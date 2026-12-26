@@ -266,12 +266,62 @@
   function payloadMatchesDash(payload, id = activeDash) {
     if (!payload || typeof payload !== "object") return false;
     const dash = dashConfig(id);
-    const marked = String(payload.dashboard || "").toLowerCase();
+    const marked = String(payload.dashboard || payload.d || "").toLowerCase();
     if (marked === "kwd" || marked === "inr") return marked === dash.id;
-    const currency = String(payload.currency || "").toUpperCase();
+    const currency = String(payload.currency || payload.c || "").toUpperCase();
     if (currency === "KWD" || currency === "INR") return currency === dash.currency;
     // Legacy Kuwait snapshots had no dashboard marker.
     return dash.id === "kwd";
+  }
+
+  function rawPayloadMatchesDash(payload, id = activeDash) {
+    if (!payload || typeof payload !== "object") return false;
+    return payloadMatchesDash(payload, id);
+  }
+
+  function kuwaitExpenseIdSet() {
+    try {
+      const raw = localStorage.getItem(storageKey("kwd"));
+      const parsed = raw ? JSON.parse(raw) : null;
+      return new Set(
+        (parsed?.expenses || []).map((expense) => expense && expense.id).filter(Boolean)
+      );
+    } catch {
+      return new Set();
+    }
+  }
+
+  function stripCopiedKuwaitExpenses(expenses) {
+    const ids = kuwaitExpenseIdSet();
+    const list = cloneExpenses(expenses);
+    if (!ids.size) return list;
+    return list.filter((expense) => !expense?.id || !ids.has(expense.id));
+  }
+
+  function sanitizeIndiaLedger(ledger) {
+    if (!ledger || typeof ledger !== "object") return ledger;
+    const kwdBudget = Number(
+      (() => {
+        try {
+          const raw = localStorage.getItem(storageKey("kwd"));
+          return raw ? JSON.parse(raw)?.budget : 0;
+        } catch {
+          return 0;
+        }
+      })()
+    );
+    const expenses = stripCopiedKuwaitExpenses(ledger.expenses);
+    const budgetCopied =
+      Number(ledger.budget) === kwdBudget && Number(kwdBudget) > 0;
+    return {
+      ...ledger,
+      dashboard: "inr",
+      currency: "INR",
+      expenses,
+      budget: budgetCopied
+        ? dashConfig("inr").defaultBudget
+        : readBudget(ledger.budget, dashConfig("inr").defaultBudget),
+    };
   }
 
   function readBudget(value, fallback) {
@@ -388,7 +438,8 @@
     try {
       const raw = localStorage.getItem(storageKey(id));
       if (!raw) return defaultState(id);
-      return normalizeState(JSON.parse(raw), id);
+      const normalized = normalizeState(JSON.parse(raw), id);
+      return normalizeDash(id) === "inr" ? sanitizeIndiaLedger(normalized) : normalized;
     } catch {
       return defaultState(id);
     }
@@ -439,6 +490,7 @@
   }
 
   function persistLocal({ allowEmpty = false } = {}) {
+    if (activeDash === "inr") state = sanitizeIndiaLedger(state);
     const payload = exportPayload();
     const dashId = normalizeDash(payload.dashboard || activeDash);
     const existing = loadLocal(dashId);
@@ -558,7 +610,7 @@
     const newerMeta =
       Number(right.updatedAt || 0) >= Number(left.updatedAt || 0) ? right : left;
     const olderMeta = newerMeta === right ? left : right;
-    return normalizeState(
+    const merged = normalizeState(
       {
         ...olderMeta,
         ...newerMeta,
@@ -577,6 +629,7 @@
       },
       dashId
     );
+    return normalizeDash(dashId) === "inr" ? sanitizeIndiaLedger(merged) : merged;
   }
 
   function pickNewer(a, b, dashId = activeDash) {
@@ -694,13 +747,20 @@
 
   function exportPayload() {
     const dash = dashConfig();
+    const expenses =
+      dash.id === "inr"
+        ? stripCopiedKuwaitExpenses(state.expenses)
+        : cloneExpenses(state.expenses);
     return {
       bookId: ensureBookId(),
       dashboard: dash.id,
-      budget: state.budget,
+      budget:
+        dash.id === "inr"
+          ? sanitizeIndiaLedger({ ...state, expenses }).budget
+          : state.budget,
       currency: dash.currency,
       name: state.name,
-      expenses: state.expenses,
+      expenses,
       lastSummaryDate: state.lastSummaryDate,
       updatedAt: Number(state.updatedAt || 0),
     };
@@ -1371,31 +1431,30 @@
 
   function repairCopiedKuwaitRows() {
     try {
-      const kwd = loadLocal("kwd");
-      const inr = loadLocal("inr");
-      const kwdIds = new Set(
-        (kwd.expenses || []).map((expense) => expense && expense.id).filter(Boolean)
-      );
-      if (!kwdIds.size || !expenseCount(inr)) return;
-      const kept = (inr.expenses || []).filter(
-        (expense) => !expense?.id || !kwdIds.has(expense.id)
-      );
-      if (kept.length === inr.expenses.length) return;
-      const budgetWasCopied = Number(inr.budget) === Number(kwd.budget);
-      const next = {
+      const raw = localStorage.getItem(storageKey("inr"));
+      if (!raw) return false;
+      const inr = JSON.parse(raw);
+      const next = sanitizeIndiaLedger({
         ...inr,
-        dashboard: "inr",
-        currency: "INR",
-        expenses: kept,
-        budget: budgetWasCopied
-          ? dashConfig("inr").defaultBudget
-          : readBudget(inr.budget, dashConfig("inr").defaultBudget),
-        updatedAt: Date.now(),
-      };
+        expenses: cloneExpenses(inr.expenses),
+      });
+      const changed =
+        expenseCount(next) !== expenseCount(inr) ||
+        Number(next.budget) !== Number(inr.budget) ||
+        String(inr.currency || "").toUpperCase() !== "INR" ||
+        String(inr.dashboard || "").toLowerCase() !== "inr";
+      if (!changed) return false;
+      next.updatedAt = Date.now();
       localStorage.setItem(storageKey("inr"), JSON.stringify(next));
       localStorage.setItem("daybook.backup.inr", JSON.stringify(next));
+      if (next.bookId) {
+        localStorage.setItem(`daybook.backup.book.${next.bookId}`, JSON.stringify(next));
+      }
+      idbSet("snapshot:inr", next);
+      if (next.bookId) idbSet(`book:inr:${next.bookId}`, next);
+      return true;
     } catch {
-      // ignore
+      return false;
     }
   }
 
@@ -1406,7 +1465,10 @@
     if (!payloadMatchesDash(payload, targetDash)) return false;
     if (targetDash !== activeDash) return false;
 
-    const incoming = normalizeState(payload, targetDash);
+    const incoming = normalizeState(
+      targetDash === "inr" ? sanitizeIndiaLedger(payload) : payload,
+      targetDash
+    );
     const localCount = expenseCount(state);
     const incomingCount = expenseCount(incoming);
 
@@ -1440,6 +1502,7 @@
         readBudget(beforeBudget, dashConfig(targetDash).defaultBudget)
       ),
     };
+    if (targetDash === "inr") state = sanitizeIndiaLedger(state);
     ensureBookId();
     persistLocal({ allowEmpty: force && incomingCount === 0 && localCount === 0 });
     return (
@@ -2511,16 +2574,28 @@
   }
 
   function readBackupSnapshot(dashId, bookId = "") {
+    const take = (raw) => {
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (
+        (parsed.dashboard || parsed.currency) &&
+        !rawPayloadMatchesDash(parsed, dashId)
+      ) {
+        return null;
+      }
+      const normalized = normalizeState(parsed, dashId);
+      return dashId === "inr" ? sanitizeIndiaLedger(normalized) : normalized;
+    };
     try {
-      const byDash = localStorage.getItem(`daybook.backup.${dashId}`);
-      if (byDash) return normalizeState(JSON.parse(byDash), dashId);
+      const byDash = take(localStorage.getItem(`daybook.backup.${dashId}`));
+      if (byDash) return byDash;
     } catch {
       // ignore
     }
     if (bookId) {
       try {
-        const byBook = localStorage.getItem(`daybook.backup.book.${bookId}`);
-        if (byBook) return normalizeState(JSON.parse(byBook), dashId);
+        const byBook = take(localStorage.getItem(`daybook.backup.book.${bookId}`));
+        if (byBook) return byBook;
       } catch {
         // ignore
       }
@@ -2550,9 +2625,16 @@
       return;
     }
 
-    const idbSnap = normalizeState(await idbGet(`snapshot:${dashId}`), dashId);
+    const rawIdbSnap = await idbGet(`snapshot:${dashId}`);
+    const idbSnap =
+      rawIdbSnap && rawPayloadMatchesDash(rawIdbSnap, dashId)
+        ? normalizeState(rawIdbSnap, dashId)
+        : null;
+    const rawLegacySnap = dashId === "kwd" ? await idbGet("snapshot") : null;
     const legacySnap =
-      dashId === "kwd" ? normalizeState(await idbGet("snapshot"), dashId) : null;
+      rawLegacySnap && rawPayloadMatchesDash(rawLegacySnap, "kwd")
+        ? normalizeState(rawLegacySnap, "kwd")
+        : null;
     let legacyLocal = null;
     if (dashId === "kwd") {
       try {
@@ -2622,15 +2704,21 @@
     );
 
     for (const candidate of candidateBooks) {
-      const scoped = normalizeState(
-        await idbGet(`book:${dashId}:${candidate}`),
-        dashId
-      );
-      const legacyBook =
-        dashId === "kwd"
-          ? normalizeState(await idbGet(`book:${candidate}`), dashId)
+      const rawScoped = await idbGet(`book:${dashId}:${candidate}`);
+      const scoped =
+        rawScoped && rawPayloadMatchesDash(rawScoped, dashId)
+          ? normalizeState(rawScoped, dashId)
           : null;
-      const exported = normalizeState(await idbGet(`export:${candidate}`), dashId);
+      const rawLegacyBook = dashId === "kwd" ? await idbGet(`book:${candidate}`) : null;
+      const legacyBook =
+        rawLegacyBook && rawPayloadMatchesDash(rawLegacyBook, "kwd")
+          ? normalizeState(rawLegacyBook, "kwd")
+          : null;
+      const rawExported = await idbGet(`export:${candidate}`);
+      const exported =
+        rawExported && rawPayloadMatchesDash(rawExported, dashId)
+          ? normalizeState(rawExported, dashId)
+          : null;
       const backup = readBackupSnapshot(dashId, candidate);
       for (const snap of [scoped, legacyBook, exported, backup]) {
         if (!snap || expenseCount(snap) === 0) continue;
@@ -2719,6 +2807,10 @@
     ensureBookId();
     state.currency = dashConfig(dashId).currency;
     state.dashboard = dashId;
+    if (dashId === "inr") {
+      repairCopiedKuwaitRows();
+      state = sanitizeIndiaLedger(state);
+    }
     persistLocal({ allowEmpty: expenseCount(state) === 0 && priorCount === 0 });
   }
 
@@ -3065,11 +3157,22 @@
     if (packed) {
       try {
         earlyPacked = await decompressPayload(packed);
+        const requestedDash = params.get("dash");
+        if (
+          earlyPacked &&
+          (requestedDash === "kwd" || requestedDash === "inr") &&
+          !payloadMatchesDash(earlyPacked, requestedDash)
+        ) {
+          earlyPacked = null;
+        }
         if (earlyPacked && expenseCount(earlyPacked) > 0) {
           const packedDash = normalizeDash(earlyPacked.dashboard || dashFromUrl);
           dashFromUrl = packedDash;
           activeDash = packedDash;
-          state = normalizeState(earlyPacked, packedDash);
+          state = normalizeState(
+            packedDash === "inr" ? sanitizeIndiaLedger(earlyPacked) : earlyPacked,
+            packedDash
+          );
           if (earlyPacked.bookId) state.bookId = earlyPacked.bookId;
           ensureBookId();
           persistLocal({ allowEmpty: false });
@@ -3087,7 +3190,7 @@
     if (earlyPacked) {
       applyPayload(earlyPacked, { force: true, dashId: dashFromUrl });
     }
-    if (bootstrapped) {
+    if (bootstrapped && payloadMatchesDash(bootstrapped, dashFromUrl)) {
       applyPayload(bootstrapped, {
         force: expenseCount(state) === 0 || fromHomescreen,
         dashId: dashFromUrl,
@@ -3113,6 +3216,11 @@
       } catch {
         // ignore
       }
+    }
+    if (dashFromUrl === "inr") {
+      repairCopiedKuwaitRows();
+      state = sanitizeIndiaLedger(normalizeState(loadLocal("inr"), "inr"));
+      persistLocal({ allowEmpty: expenseCount(state) === 0 });
     }
     await updateAddressBar();
     await updateDynamicManifest();
@@ -3198,7 +3306,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=29", { updateViaCache: "none" })
+      .register("./sw.js?v=30", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
