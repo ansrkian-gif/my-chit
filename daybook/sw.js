@@ -1,4 +1,4 @@
-const CACHE = "daybook-v28";
+const CACHE = "daybook-v29";
 const BOOK_CACHE = "daybook-book-v1";
 const BOOK_KEY_URL = "./daybook-last-book.json";
 const SNAP_KWD_URL = "./daybook-snap-kwd.json";
@@ -116,6 +116,8 @@ async function rememberedLaunch() {
       bookId: bookId || "",
       dash,
       snapshot,
+      kwd,
+      inr,
     };
   } catch {
     return { bookId: "", dash: "kwd", snapshot: null };
@@ -196,9 +198,16 @@ self.addEventListener("fetch", (event) => {
           let html = await shell.text();
           // Force cache-busted assets inside the shell for Home Screen.
           html = html
-            .replace(/href="styles\.css(\?v=\d+)?"/g, 'href="styles.css?v=28"')
-            .replace(/src="app\.js(\?v=\d+)?"/g, 'src="app.js?v=28"');
-          html = injectBootstrap(html, remembered);
+            .replace(/href="styles\.css(\?v=\d+)?"/g, 'href="styles.css?v=29"')
+            .replace(/src="app\.js(\?v=\d+)?"/g, 'src="app.js?v=29"');
+          const requestedDash = target.searchParams.get("dash");
+          const bootstrapSnap =
+            requestedDash === "inr"
+              ? remembered.inr
+              : requestedDash === "kwd"
+                ? remembered.kwd
+                : remembered.snapshot;
+          html = injectBootstrap(html, { snapshot: bootstrapSnap });
           if (
             bare &&
             !hasPacked &&

@@ -364,7 +364,7 @@
         kwd = null;
       }
 
-      const best = pickNewer(kwd, legacy);
+      const best = pickNewer(kwd, legacy, "kwd");
       if (!best) return;
 
       localStorage.setItem(storageKey("kwd"), JSON.stringify(best));
@@ -579,10 +579,10 @@
     );
   }
 
-  function pickNewer(a, b) {
+  function pickNewer(a, b, dashId = activeDash) {
     // Keep history from both sides; do not discard older expenses just because
     // a smaller ledger was saved more recently.
-    return mergeLedgers(a, b);
+    return mergeLedgers(a, b, dashId);
   }
 
   function toISODate(date = new Date()) {
@@ -1369,13 +1369,41 @@
     }
   }
 
+  function repairCopiedKuwaitRows() {
+    try {
+      const kwd = loadLocal("kwd");
+      const inr = loadLocal("inr");
+      const kwdIds = new Set(
+        (kwd.expenses || []).map((expense) => expense && expense.id).filter(Boolean)
+      );
+      if (!kwdIds.size || !expenseCount(inr)) return;
+      const kept = (inr.expenses || []).filter(
+        (expense) => !expense?.id || !kwdIds.has(expense.id)
+      );
+      if (kept.length === inr.expenses.length) return;
+      const budgetWasCopied = Number(inr.budget) === Number(kwd.budget);
+      const next = {
+        ...inr,
+        dashboard: "inr",
+        currency: "INR",
+        expenses: kept,
+        budget: budgetWasCopied
+          ? dashConfig("inr").defaultBudget
+          : readBudget(inr.budget, dashConfig("inr").defaultBudget),
+        updatedAt: Date.now(),
+      };
+      localStorage.setItem(storageKey("inr"), JSON.stringify(next));
+      localStorage.setItem("daybook.backup.inr", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+
   function applyPayload(payload, { force = false, dashId = activeDash } = {}) {
     if (!payload || typeof payload !== "object") return false;
     const targetDash = normalizeDash(dashId);
-    // Never blend Kuwait and India cloud/local snapshots into each other.
-    if (!force && !payloadMatchesDash(payload, targetDash)) {
-      return false;
-    }
+    // Never blend Kuwait and India snapshots, even on a forced Home Screen restore.
+    if (!payloadMatchesDash(payload, targetDash)) return false;
     if (targetDash !== activeDash) return false;
 
     const incoming = normalizeState(payload, targetDash);
@@ -1630,7 +1658,7 @@
     const consider = (raw) => {
       if (!raw || typeof raw !== "object") return;
       if (!payloadMatchesDash(raw, targetDash)) return;
-      best = pickNewer(best, normalizeState(raw, targetDash));
+      best = pickNewer(best, normalizeState(raw, targetDash), targetDash);
     };
 
     for (const api of syncApis) {
@@ -2505,6 +2533,7 @@
     activeDash = dashId;
     localStorage.setItem(DASH_KEY, dashId);
     repairSharedBooks();
+    repairCopiedKuwaitRows();
 
     const local = loadLocal(dashId);
     const priorCount = expenseCount(local);
@@ -2562,7 +2591,7 @@
           best = normalizeState(safe, dashId);
         }
       } else {
-        best = pickNewer(best, safe) || best;
+        best = pickNewer(best, safe, dashId) || best;
       }
     }
 
@@ -2617,7 +2646,7 @@
             );
           }
         } else {
-          best = pickNewer(best, snap) || best;
+          best = pickNewer(best, snap, dashId) || best;
         }
       }
     }
@@ -2972,7 +3001,16 @@
       sessionStorage.removeItem("daybook.bootstrap");
       const payload = JSON.parse(raw);
       if (!payload || typeof payload !== "object") return null;
-      const dashId = normalizeDash(payload.dashboard || activeDash);
+      const requested = new URLSearchParams(location.search).get("dash");
+      const payloadDash = payload.dashboard
+        ? normalizeDash(payload.dashboard)
+        : String(payload.currency || "").toUpperCase() === "INR"
+          ? "inr"
+          : "kwd";
+      if (requested === "kwd" || requested === "inr") {
+        if (payloadDash !== requested) return null;
+      }
+      const dashId = payloadDash;
       const normalized = normalizeState(payload, dashId);
       // Seed standalone Home Screen storage from the Chrome/service-worker snapshot.
       localStorage.setItem(storageKey(dashId), JSON.stringify(normalized));
@@ -3059,18 +3097,17 @@
     if (expenseCount(state) === 0 && "caches" in window) {
       try {
         const cache = await caches.open("daybook-book-v1");
-        const hit =
-          (await cache.match(
-            dashFromUrl === "inr"
-              ? "./daybook-snap-inr.json"
-              : "./daybook-snap-kwd.json"
-          )) ||
-          (await cache.match("./daybook-snap-kwd.json")) ||
-          (await cache.match("./daybook-snap-inr.json"));
+        const hit = await cache.match(
+          dashFromUrl === "inr" ? "./daybook-snap-inr.json" : "./daybook-snap-kwd.json"
+        );
         if (hit) {
           const snap = await hit.json();
-          if (snap && expenseCount(snap) > 0) {
-            applyPayload(snap, { force: true, dashId: dashFromUrl });
+          if (
+            snap &&
+            expenseCount(snap) > 0 &&
+            payloadMatchesDash(snap, dashFromUrl)
+          ) {
+            applyPayload(snap, { force: expenseCount(state) === 0, dashId: dashFromUrl });
           }
         }
       } catch {
@@ -3161,7 +3198,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=28", { updateViaCache: "none" })
+      .register("./sw.js?v=29", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
