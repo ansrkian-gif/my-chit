@@ -471,6 +471,10 @@ button, input, select {
   animation: riseIn 0.75s ease both;
 }
 
+.panel[hidden] {
+  display: none !important;
+}
+
 .panel:nth-of-type(2) { animation-delay: 0.08s; }
 .panel:nth-of-type(3) { animation-delay: 0.14s; }
 .panel:nth-of-type(4) { animation-delay: 0.2s; }

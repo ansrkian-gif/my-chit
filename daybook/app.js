@@ -151,6 +151,7 @@
     nextDayBtn: document.getElementById("nextDayBtn"),
     jumpTodayBtn: document.getElementById("jumpTodayBtn"),
     todayTitle: document.getElementById("todayTitle"),
+    todayPanel: document.getElementById("todayPanel"),
     todayList: document.getElementById("todayList"),
     todayCount: document.getElementById("todayCount"),
     historyList: document.getElementById("historyList"),
@@ -242,6 +243,7 @@
   let activeDash = normalizeDash(localStorage.getItem(DASH_KEY) || "kwd");
   let state = defaultState(activeDash);
   let viewDate = "";
+  let dayExpensesOpen = true;
   let periodMode = "month";
   let toastTimer = null;
   let syncTimer = null;
@@ -782,8 +784,14 @@
     return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   }
 
-  function setViewDate(iso, { syncInputs = true } = {}) {
-    viewDate = iso || toISODate();
+  function setViewDate(iso, { syncInputs = true, toggle = false } = {}) {
+    const next = iso || toISODate();
+    if (toggle && viewDate === next) {
+      dayExpensesOpen = !dayExpensesOpen;
+    } else {
+      dayExpensesOpen = true;
+      viewDate = next;
+    }
     if (syncInputs) {
       if (els.viewDateInput) els.viewDateInput.value = viewDate;
       if (els.dateInput) els.dateInput.value = viewDate;
@@ -2102,6 +2110,7 @@
   }
 
   function renderToday() {
+    if (els.todayPanel) els.todayPanel.hidden = !dayExpensesOpen;
     const items = expensesForDate(viewDate);
     const isToday = viewDate === toISODate();
     if (els.todayTitle) {
@@ -2293,6 +2302,7 @@
     expense.payBy = payBy;
     expense.cardType = payBy === "online" ? selectedEditCardType() : "";
     if (expense.date) viewDate = expense.date;
+    dayExpensesOpen = true;
     await saveState();
     closeModal("edit");
     renderAll();
@@ -2313,11 +2323,11 @@
     els.historyList.innerHTML = days
       .map(
         ([date, total]) => `
-      <li class="history-item${date === viewDate ? " is-active" : ""}" data-date="${date}" role="button" tabindex="0">
+      <li class="history-item${date === viewDate && dayExpensesOpen ? " is-active" : ""}" data-date="${date}" role="button" tabindex="0" aria-pressed="${date === viewDate && dayExpensesOpen ? "true" : "false"}">
         <span class="title">${escapeHtml(formatShortDate(date))}</span>
         <span class="amount">${formatMoney(total)}</span>
         <span class="meta">${
-          date === toISODate() ? "Today" : date === viewDate ? "Selected" : "This month"
+          date === toISODate() ? "Today" : date === viewDate && dayExpensesOpen ? "Selected" : "This month"
         }</span>
       </li>`
       )
@@ -3059,6 +3069,7 @@
       createdAt: Date.now(),
     });
     viewDate = payload.date || viewDate;
+    dayExpensesOpen = true;
     await saveState();
     renderAll();
     showToast("Expense saved · backup link updated");
@@ -3206,13 +3217,13 @@
   els.dayChart?.addEventListener("click", (event) => {
     const bar = event.target.closest("[data-date]");
     if (!bar) return;
-    setViewDate(bar.getAttribute("data-date"));
+    setViewDate(bar.getAttribute("data-date"), { toggle: true });
   });
 
   els.historyList.addEventListener("click", (event) => {
     const row = event.target.closest("[data-date]");
     if (!row) return;
-    setViewDate(row.getAttribute("data-date"));
+    setViewDate(row.getAttribute("data-date"), { toggle: true });
   });
 
   els.historyList.addEventListener("keydown", (event) => {
@@ -3220,7 +3231,7 @@
     const row = event.target.closest("[data-date]");
     if (!row) return;
     event.preventDefault();
-    setViewDate(row.getAttribute("data-date"));
+    setViewDate(row.getAttribute("data-date"), { toggle: true });
   });
 
   els.settingsBtn.addEventListener("click", openSettings);
@@ -3546,7 +3557,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=37", { updateViaCache: "none" })
+      .register("./sw.js?v=38", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
