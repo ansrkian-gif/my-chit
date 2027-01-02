@@ -5,8 +5,8 @@
   "start_url": "./?from=homescreen",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#07131F",
-  "theme_color": "#0B1C2C",
+  "background_color": "#12101C",
+  "theme_color": "#12101C",
   "lang": "en",
   "icons": [
     {

@@ -166,6 +166,8 @@
     currencyPrefix: document.getElementById("currencyPrefix"),
     settingsCurrencyPrefix: document.getElementById("settingsCurrencyPrefix"),
     settingsBtn: document.getElementById("settingsBtn"),
+    openAddBtn: document.getElementById("openAddBtn"),
+    addModal: document.getElementById("addModal"),
     dashKwdBtn: document.getElementById("dashKwdBtn"),
     dashInrBtn: document.getElementById("dashInrBtn"),
     heroTitle: document.getElementById("heroTitle"),
@@ -1928,8 +1930,8 @@
         start_url: `${start.pathname}${start.search}`,
         scope: scope.pathname,
         display: "standalone",
-        background_color: "#07131F",
-        theme_color: "#0B1C2C",
+        background_color: "#12101C",
+        theme_color: "#12101C",
         lang: "en",
         icons: [
           {
@@ -1972,6 +1974,7 @@
   function modalEl(which) {
     if (which === "summary") return els.summaryModal;
     if (which === "edit") return els.editModal;
+    if (which === "add") return els.addModal;
     if (which === "iosHome") return els.iosHomeModal;
     if (which === "category") return els.categoryModal;
     return els.settingsModal;
@@ -1981,6 +1984,7 @@
     const open =
       !els.summaryModal.hidden ||
       !els.settingsModal.hidden ||
+      (els.addModal && !els.addModal.hidden) ||
       (els.editModal && !els.editModal.hidden) ||
       (els.iosHomeModal && !els.iosHomeModal.hidden) ||
       (els.categoryModal && !els.categoryModal.hidden);
@@ -1995,6 +1999,11 @@
     syncModalBodyClass();
     if (which === "settings") {
       updateAddressBar();
+    }
+    if (which === "add") {
+      els.dateInput.value = viewDate || toISODate();
+      fillCategoryOptions(els.categoryInput?.value || "Other");
+      setTimeout(() => els.amountInput?.focus(), 80);
     }
   }
 
@@ -2308,12 +2317,12 @@
 
   function categoryColor(index) {
     const palette = [
-      "#5EC4B5",
-      "#E07A5F",
-      "#E2B86A",
+      "#F0B27A",
+      "#E36D7A",
+      "#8B7CFF",
+      "#F0C36B",
+      "#C46A4A",
       "#7EB6FF",
-      "#C084FC",
-      "#86EFAC",
       "#F9A8D4",
     ];
     return palette[index % palette.length];
@@ -2378,12 +2387,12 @@
           iso === viewDate ||
           (index + 1) % 5 === 0
             ? `<text x="${x + barW / 2}" y="${height - 8}" text-anchor="middle" fill="${
-                active ? "#5EC4B5" : "#9bb0b6"
+                active ? "#F0B27A" : "#b7adc8"
               }" font-size="9">${index + 1}</text>`
             : "";
         return `
           <rect class="day-bar" data-date="${iso}" x="${x}" y="${y}" width="${barW}" height="${h}"
-            rx="2" fill="${active ? "#5EC4B5" : "rgba(94,196,181,0.35)"}" style="cursor:pointer"></rect>
+            rx="2" fill="${active ? "#F0B27A" : "rgba(139,124,255,0.38)"}" style="cursor:pointer"></rect>
           ${label}
         `;
       })
@@ -2392,7 +2401,7 @@
     els.dayChart.innerHTML = `
       <svg viewBox="0 0 ${width} ${height}" role="presentation">
         <line x1="${padL}" y1="${padT + chartH}" x2="${width - padR}" y2="${padT + chartH}"
-          stroke="rgba(214,232,236,0.16)" />
+          stroke="rgba(236,226,255,0.16)" />
         ${bars}
       </svg>
     `;
@@ -2495,7 +2504,7 @@
               rx="5" fill="${categoryColor(index)}">
               <title>${escapeHtml(category)}: ${formatMoney(amount)} (${pct}%)</title>
             </rect>
-            <text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" fill="#eef5f4" font-size="9" font-weight="600">${escapeHtml(formatChartAmount(amount))}</text>
+            <text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" fill="#f6f1ea" font-size="9" font-weight="600">${escapeHtml(formatChartAmount(amount))}</text>
             ${label}
           </g>
         `;
@@ -2505,7 +2514,7 @@
     els.categoryChart.innerHTML = `
       <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(dash.label)} category spend for ${escapeHtml(monthLabel)}">
         <line x1="${padL}" y1="${padT + chartH}" x2="${width - padR}" y2="${padT + chartH}"
-          stroke="rgba(214,232,236,0.16)" />
+          stroke="rgba(236,226,255,0.16)" />
         ${bars}
       </svg>
       <p class="chart-total">Month total · ${formatMoney(total)} · tap a category</p>
@@ -3077,7 +3086,7 @@
     fillCategoryOptions("Other");
     if (els.subcategoryInput) els.subcategoryInput.value = "";
     resetPayByFields();
-    els.amountInput.focus();
+    closeModal("add");
   });
 
   els.categoryInput?.addEventListener("change", () => {
@@ -3175,6 +3184,7 @@
   });
 
   els.settingsBtn.addEventListener("click", openSettings);
+  els.openAddBtn?.addEventListener("click", () => openModal("add"));
   els.showSummaryBtn.addEventListener("click", () => showDailySummary({ force: true }));
   els.copySyncBtn?.addEventListener("click", () => copySyncLink());
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
@@ -3257,6 +3267,7 @@
     if (event.key === "Escape") {
       closeModal("summary");
       closeModal("settings");
+      closeModal("add");
       closeModal("edit");
       closeModal("iosHome");
     }
@@ -3492,7 +3503,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=35", { updateViaCache: "none" })
+      .register("./sw.js?v=36", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0B1C2C" />
+  <meta name="theme-color" content="#12101C" />
   <meta name="description" content="Daybook — track daily expenses and stay within your budget." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -249,8 +249,8 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=35" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700;9..144,800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=36" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -293,6 +293,7 @@
         <button type="button" class="dash-btn is-active" id="dashKwdBtn" data-dash="kwd" aria-pressed="true">KWD</button>
         <button type="button" class="dash-btn" id="dashInrBtn" data-dash="inr" aria-pressed="false">INR</button>
       </div>
+      <button type="button" class="primary-btn topbar-add" id="openAddBtn">Add expenses</button>
       <button type="button" class="ghost-btn topbar-import" id="topImportBtn" hidden>Import</button>
       <button type="button" class="ghost-btn topbar-refresh" id="refreshAppBtn" aria-label="Refresh Daybook">Refresh</button>
       <button type="button" class="ghost-btn" id="settingsBtn" aria-label="Budget settings">Budget</button>
@@ -397,11 +398,35 @@
       <div class="period-chart" id="periodChart" role="img" aria-label="Budget versus spend by period"></div>
     </section>
 
-    <section class="panel" aria-labelledby="addTitle">
-      <div class="panel-head">
-        <h2 id="addTitle">Add expense</h2>
-        <p>One entry keeps your daily picture honest.</p>
+    <section class="panel" aria-labelledby="todayTitle">
+      <div class="panel-head row">
+        <div>
+          <h2 id="todayTitle">Today’s expenses</h2>
+          <p id="todayCount">No entries yet</p>
+        </div>
+        <button type="button" class="ghost-btn" id="showSummaryBtn">Daily summary</button>
       </div>
+      <ul class="expense-list" id="todayList"></ul>
+    </section>
+
+    <section class="panel soft" aria-labelledby="historyTitle">
+      <div class="panel-head">
+        <h2 id="historyTitle">Days this month</h2>
+        <p>Tap a day to open its expenses and charts.</p>
+      </div>
+      <ul class="history-list" id="historyList"></ul>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Add expense -->
+  <div class="modal-root" id="addModal" hidden>
+    <div class="modal-backdrop" data-close="add"></div>
+    <div class="modal sheet add-sheet" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+      <p class="summary-eyebrow">New entry</p>
+      <h2 id="addTitle">Add expenses</h2>
+      <p class="modal-lead">Log amount, category, and how you paid.</p>
       <form id="expenseForm" class="expense-form" autocomplete="off">
         <label class="field">
           <span>Amount</span>
@@ -445,31 +470,13 @@
           <span>Date</span>
           <input id="dateInput" name="date" type="date" required />
         </label>
-        <button type="submit" class="primary-btn" id="addBtn">Save expense</button>
-      </form>
-    </section>
-
-    <section class="panel" aria-labelledby="todayTitle">
-      <div class="panel-head row">
-        <div>
-          <h2 id="todayTitle">Today’s expenses</h2>
-          <p id="todayCount">No entries yet</p>
+        <div class="edit-actions">
+          <button type="button" class="ghost-btn" data-close="add">Cancel</button>
+          <button type="submit" class="primary-btn" id="addBtn">Save expense</button>
         </div>
-        <button type="button" class="ghost-btn" id="showSummaryBtn">Daily summary</button>
-      </div>
-      <ul class="expense-list" id="todayList"></ul>
-    </section>
-
-    <section class="panel soft" aria-labelledby="historyTitle">
-      <div class="panel-head">
-        <h2 id="historyTitle">Days this month</h2>
-        <p>Tap a day to open its expenses and charts.</p>
-      </div>
-      <ul class="history-list" id="historyList"></ul>
-    </section>
-  </main>
-
-  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+      </form>
+    </div>
+  </div>
 
   <!-- Category month breakdown -->
   <div class="modal-root" id="categoryModal" hidden>
@@ -636,6 +643,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=35" defer></script>
+  <script src="app.js?v=36" defer></script>
 </body>
 </html>
