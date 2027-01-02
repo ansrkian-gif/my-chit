@@ -250,7 +250,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=34" />
+  <link rel="stylesheet" href="styles.css?v=35" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -358,12 +358,20 @@
         <p id="chartsSub">Tap a category to see subcategory spend for the whole month.</p>
       </div>
       <div class="charts-grid">
-        <div class="chart-card">
-          <div class="chart-head">
-            <h3>By day</h3>
-            <p id="dayChartLabel">This month</p>
+        <div class="chart-card chart-drop" id="dayChartDrop">
+          <label class="chart-drop-label" for="dayChartSelect">By day expenses</label>
+          <select id="dayChartSelect" aria-label="By day expenses graph">
+            <option value="hide" selected>Hide</option>
+            <option value="show">Show graph</option>
+          </select>
+          <div class="chart-drop-panel" id="dayChartPanel" hidden>
+            <div class="chart-head">
+              <h3>By day</h3>
+              <p id="dayChartLabel">This month</p>
+            </div>
+            <div class="chart-frame" id="dayChart" role="img" aria-label="Expenses by day"></div>
+            <button type="button" class="ghost-btn" id="dayChartHideBtn">Hide</button>
           </div>
-          <div class="chart-frame" id="dayChart" role="img" aria-label="Expenses by day"></div>
         </div>
         <div class="chart-card chart-card-category">
           <div class="chart-head">
@@ -628,6 +636,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=34" defer></script>
+  <script src="app.js?v=35" defer></script>
 </body>
 </html>

@@ -146,6 +146,9 @@
     todayCount: document.getElementById("todayCount"),
     historyList: document.getElementById("historyList"),
     dayChart: document.getElementById("dayChart"),
+    dayChartSelect: document.getElementById("dayChartSelect"),
+    dayChartPanel: document.getElementById("dayChartPanel"),
+    dayChartHideBtn: document.getElementById("dayChartHideBtn"),
     categoryChart: document.getElementById("categoryChart"),
     categoryList: document.getElementById("categoryList"),
     dayChartLabel: document.getElementById("dayChartLabel"),
@@ -2316,6 +2319,16 @@
     return palette[index % palette.length];
   }
 
+  function setDayChartOpen(open) {
+    const show = Boolean(open);
+    if (els.dayChartSelect) els.dayChartSelect.value = show ? "show" : "hide";
+    if (els.dayChartPanel) els.dayChartPanel.hidden = !show;
+  }
+
+  function hideDayChartDropdown() {
+    setDayChartOpen(false);
+  }
+
   function renderDayChart() {
     if (!els.dayChart) return;
     const ym = monthKey(viewDate);
@@ -2976,6 +2989,7 @@
     if (els.dateInput) els.dateInput.value = viewDate;
     if (els.viewDateInput) els.viewDateInput.value = viewDate;
     resetPayByFields();
+    hideDayChartDropdown();
     await updateAddressBar();
     await updateDynamicManifest();
     renderAll();
@@ -3133,6 +3147,13 @@
     setViewDate(toISODate());
   });
 
+  els.dayChartSelect?.addEventListener("change", () => {
+    setDayChartOpen(els.dayChartSelect.value === "show");
+  });
+  els.dayChartHideBtn?.addEventListener("click", () => {
+    hideDayChartDropdown();
+  });
+
   els.dayChart?.addEventListener("click", (event) => {
     const bar = event.target.closest("[data-date]");
     if (!bar) return;
@@ -3286,6 +3307,7 @@
     viewDate = toISODate();
     els.dateInput.value = viewDate;
     if (els.viewDateInput) els.viewDateInput.value = viewDate;
+    hideDayChartDropdown();
 
     migrateLegacyLedger();
     const bootstrapped = await applyHomescreenBootstrap();
@@ -3384,6 +3406,7 @@
     }
     await updateAddressBar();
     await updateDynamicManifest();
+    hideDayChartDropdown();
     renderAll();
     syncRestorePanel();
     booting = false;
@@ -3440,10 +3463,15 @@
       queueCloudMirror();
       return;
     }
+    hideDayChartDropdown();
     // Re-open / return to shortcut → pull latest cloud data.
     refreshFromCloud({ render: true }).then((changed) => {
       if (changed) showToast("Updated from your Daybook link");
     });
+  });
+
+  window.addEventListener("pageshow", () => {
+    hideDayChartDropdown();
   });
 
   window.addEventListener("focus", () => {
@@ -3464,7 +3492,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=34", { updateViaCache: "none" })
+      .register("./sw.js?v=35", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(

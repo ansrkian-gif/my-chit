@@ -783,6 +783,35 @@ body.modal-open .toast {
   gap: 0.9rem;
 }
 
+.chart-drop-label {
+  display: block;
+  margin-bottom: 0.45rem;
+  color: var(--sand);
+  font-size: 0.86rem;
+}
+
+.chart-drop select {
+  width: 100%;
+  padding: 0.7rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(7, 19, 31, 0.65);
+  color: var(--text);
+}
+
+.chart-drop-panel {
+  margin-top: 0.85rem;
+}
+
+.chart-drop-panel[hidden] {
+  display: none !important;
+}
+
+.chart-drop-panel .ghost-btn {
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
 .chart-card {
   padding: 0.9rem;
   border-radius: 18px;
