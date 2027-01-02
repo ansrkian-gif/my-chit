@@ -2439,7 +2439,6 @@
 
     if (!items.length) {
       els.categoryChart.innerHTML = `<p class="chart-empty">No category spend in this month yet.</p>`;
-      if (els.categoryList) els.categoryList.innerHTML = "";
       return;
     }
 
@@ -2498,24 +2497,6 @@
       </svg>
       <p class="chart-total">Month total · ${formatMoney(total)} · tap a category</p>
     `;
-
-    if (els.categoryList) {
-      els.categoryList.innerHTML = rows
-        .map(([category, amount], index) => {
-          const pct = total > 0 ? Math.round((amount / total) * 100) : 0;
-          const share = max > 0 ? Math.max(8, Math.round((amount / max) * 100)) : 0;
-          return `
-            <button type="button" class="category-row" data-category="${escapeHtml(category)}">
-              <span class="category-row-top">
-                <span class="category-row-name"><i style="background:${categoryColor(index)}"></i>${escapeHtml(category)}</span>
-                <span class="category-row-amt">${formatMoney(amount)} · ${pct}%</span>
-              </span>
-              <span class="category-row-track"><span class="category-row-fill" style="width:${share}%;background:${categoryColor(index)}"></span></span>
-            </button>
-          `;
-        })
-        .join("");
-    }
   }
 
   function openCategoryBreakdown(category) {
@@ -3096,7 +3077,6 @@
   }
 
   els.categoryChart?.addEventListener("click", handleCategoryTap);
-  els.categoryList?.addEventListener("click", handleCategoryTap);
 
   els.todayList.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-action][data-id]");
@@ -3484,7 +3464,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=32", { updateViaCache: "none" })
+      .register("./sw.js?v=34", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
