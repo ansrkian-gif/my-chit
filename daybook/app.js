@@ -4,6 +4,15 @@
   const STORAGE_KEY_BASE = "daybook.v1";
   const BOOK_KEY_BASE = "daybook.bookId";
   const DASH_KEY = "daybook.dashboard";
+  const THEME_KEY = "daybook.theme";
+  const THEMES = ["amber", "tide", "ocean", "grove", "rose"];
+  const THEME_META = {
+    amber: "#12101C",
+    tide: "#07131F",
+    ocean: "#07111F",
+    grove: "#0C1410",
+    rose: "#1A1014",
+  };
   const IDB_NAME = "daybook-db";
   const IDB_STORE = "state";
   const RING = 2 * Math.PI * 52;
@@ -2315,15 +2324,46 @@
       .join("");
   }
 
+  function cssVar(name, fallback) {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value || fallback;
+  }
+
+  function applyTheme(theme, { persist = true, render = true } = {}) {
+    const next = THEMES.includes(theme) ? theme : "amber";
+    document.documentElement.setAttribute("data-theme", next);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", THEME_META[next]);
+    document.querySelectorAll(".theme-dot").forEach((btn) => {
+      const on = btn.getAttribute("data-theme") === next;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch (err) {}
+    }
+    if (render && !booting) renderAll();
+  }
+
+  function initTheme() {
+    let theme = "amber";
+    try {
+      theme = localStorage.getItem(THEME_KEY) || theme;
+    } catch (err) {}
+    applyTheme(theme, { persist: false, render: false });
+  }
+
   function categoryColor(index) {
     const palette = [
-      "#F0B27A",
-      "#E36D7A",
-      "#8B7CFF",
-      "#F0C36B",
-      "#C46A4A",
-      "#7EB6FF",
-      "#F9A8D4",
+      cssVar("--sea-bright", "#F0B27A"),
+      cssVar("--coral", "#E36D7A"),
+      cssVar("--violet", "#8B7CFF"),
+      cssVar("--gold", "#F0C36B"),
+      cssVar("--sea", "#C46A4A"),
+      cssVar("--chart-6", "#7EB6FF"),
+      cssVar("--chart-7", "#F9A8D4"),
     ];
     return palette[index % palette.length];
   }
@@ -2387,12 +2427,12 @@
           iso === viewDate ||
           (index + 1) % 5 === 0
             ? `<text x="${x + barW / 2}" y="${height - 8}" text-anchor="middle" fill="${
-                active ? "#F0B27A" : "#b7adc8"
+                active ? cssVar("--sea-bright", "#F0B27A") : cssVar("--muted", "#b7adc8")
               }" font-size="9">${index + 1}</text>`
             : "";
         return `
           <rect class="day-bar" data-date="${iso}" x="${x}" y="${y}" width="${barW}" height="${h}"
-            rx="2" fill="${active ? "#F0B27A" : "rgba(139,124,255,0.38)"}" style="cursor:pointer"></rect>
+            rx="2" fill="${active ? cssVar("--sea-bright", "#F0B27A") : cssVar("--violet", "#8B7CFF")}" opacity="${active ? 1 : 0.38}" style="cursor:pointer"></rect>
           ${label}
         `;
       })
@@ -3185,6 +3225,9 @@
 
   els.settingsBtn.addEventListener("click", openSettings);
   els.openAddBtn?.addEventListener("click", () => openModal("add"));
+  document.querySelectorAll(".theme-dot").forEach((btn) => {
+    btn.addEventListener("click", () => applyTheme(btn.getAttribute("data-theme")));
+  });
   els.showSummaryBtn.addEventListener("click", () => showDailySummary({ force: true }));
   els.copySyncBtn?.addEventListener("click", () => copySyncLink());
   els.bannerCopyBtn?.addEventListener("click", () => copySyncLink());
@@ -3503,7 +3546,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=36", { updateViaCache: "none" })
+      .register("./sw.js?v=37", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
@@ -3517,6 +3560,7 @@
   }
 
   // Show Import immediately, before async boot finishes.
+  initTheme();
   syncRestorePanel();
   syncPayByUi();
   syncDashboardUi();

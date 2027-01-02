@@ -4,6 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#12101C" />
+  <script>
+    (function () {
+      var allowed = { amber: 1, tide: 1, ocean: 1, grove: 1, rose: 1 };
+      var theme = "amber";
+      try { theme = localStorage.getItem("daybook.theme") || theme; } catch (e) {}
+      if (!allowed[theme]) theme = "amber";
+      document.documentElement.setAttribute("data-theme", theme);
+      var colors = { amber: "#12101C", tide: "#07131F", ocean: "#07111F", grove: "#0C1410", rose: "#1A1014" };
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", colors[theme]);
+    })();
+  </script>
   <meta name="description" content="Daybook — track daily expenses and stay within your budget." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -250,7 +262,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700;9..144,800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=36" />
+  <link rel="stylesheet" href="styles.css?v=37" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -293,10 +305,17 @@
         <button type="button" class="dash-btn is-active" id="dashKwdBtn" data-dash="kwd" aria-pressed="true">KWD</button>
         <button type="button" class="dash-btn" id="dashInrBtn" data-dash="inr" aria-pressed="false">INR</button>
       </div>
-      <button type="button" class="primary-btn topbar-add" id="openAddBtn">Add expenses</button>
+      <button type="button" class="ghost-btn" id="openAddBtn" aria-label="Add expenses">Add</button>
       <button type="button" class="ghost-btn topbar-import" id="topImportBtn" hidden>Import</button>
       <button type="button" class="ghost-btn topbar-refresh" id="refreshAppBtn" aria-label="Refresh Daybook">Refresh</button>
       <button type="button" class="ghost-btn" id="settingsBtn" aria-label="Budget settings">Budget</button>
+      <div class="theme-switch" role="group" aria-label="Theme">
+        <button type="button" class="theme-dot is-active" data-theme="amber" aria-label="Amber theme" aria-pressed="true" title="Amber"></button>
+        <button type="button" class="theme-dot" data-theme="tide" aria-label="Teal theme" aria-pressed="false" title="Teal"></button>
+        <button type="button" class="theme-dot" data-theme="ocean" aria-label="Ocean theme" aria-pressed="false" title="Ocean"></button>
+        <button type="button" class="theme-dot" data-theme="grove" aria-label="Forest theme" aria-pressed="false" title="Forest"></button>
+        <button type="button" class="theme-dot" data-theme="rose" aria-label="Rose theme" aria-pressed="false" title="Rose"></button>
+      </div>
     </div>
   </header>
 
@@ -643,6 +662,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=36" defer></script>
+  <script src="app.js?v=37" defer></script>
 </body>
 </html>
