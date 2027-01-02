@@ -250,7 +250,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=30" />
+  <link rel="stylesheet" href="styles.css?v=31" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -374,6 +374,20 @@
           <div class="chart-frame chart-frame-category" id="categoryChart" role="img" aria-label="Monthly expenses by category"></div>
         </div>
       </div>
+    </section>
+
+    <section class="panel" aria-labelledby="periodTitle">
+      <div class="panel-head row">
+        <div>
+          <h2 id="periodTitle">Budget vs spend</h2>
+          <p id="periodSub">One graph for budget, spend, and the percent over or under.</p>
+        </div>
+        <div class="dash-switch period-switch" role="group" aria-label="Period">
+          <button type="button" class="dash-btn is-active" id="periodMonthBtn" data-period="month" aria-pressed="true">Month</button>
+          <button type="button" class="dash-btn" id="periodYearBtn" data-period="year" aria-pressed="false">Year</button>
+        </div>
+      </div>
+      <div class="period-chart" id="periodChart" role="img" aria-label="Budget versus spend by period"></div>
     </section>
 
     <section class="panel" aria-labelledby="addTitle">
@@ -619,6 +633,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=30" defer></script>
+  <script src="app.js?v=31" defer></script>
 </body>
 </html>

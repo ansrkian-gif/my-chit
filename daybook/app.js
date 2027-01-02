@@ -106,6 +106,7 @@
       expenses: [],
       lastSummaryDate: "",
       updatedAt: 0,
+      budgetByMonth: {},
     };
   };
 
@@ -150,6 +151,10 @@
     dayChartLabel: document.getElementById("dayChartLabel"),
     categoryChartLabel: document.getElementById("categoryChartLabel"),
     chartsSub: document.getElementById("chartsSub"),
+    periodChart: document.getElementById("periodChart"),
+    periodSub: document.getElementById("periodSub"),
+    periodMonthBtn: document.getElementById("periodMonthBtn"),
+    periodYearBtn: document.getElementById("periodYearBtn"),
     categoryModal: document.getElementById("categoryModal"),
     categoryModalTitle: document.getElementById("categoryModalTitle"),
     categoryModalLead: document.getElementById("categoryModalLead"),
@@ -223,6 +228,7 @@
   let activeDash = normalizeDash(localStorage.getItem(DASH_KEY) || "kwd");
   let state = defaultState(activeDash);
   let viewDate = "";
+  let periodMode = "month";
   let toastTimer = null;
   let syncTimer = null;
   let booting = true;
@@ -344,7 +350,97 @@
       // Empty/missing budget must not collapse a ledger to zero.
       budget: readBudget(parsed?.budget, dash.defaultBudget),
       bookId: String(parsed?.bookId || ""),
+      budgetByMonth: normalizeBudgetHistory(parsed?.budgetByMonth || parsed?.h),
     };
+  }
+
+  function normalizeBudgetHistory(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [key, value] of Object.entries(raw)) {
+      if (!/^\d{4}-\d{2}$/.test(key)) continue;
+      const amount = readBudget(value, 0);
+      if (amount > 0) out[key] = amount;
+    }
+    return out;
+  }
+
+  function rememberMonthBudget(ym = monthKey(), budget = state.budget) {
+    const month = String(ym || "").slice(0, 7);
+    const amount = readBudget(budget, 0);
+    if (!/^\d{4}-\d{2}$/.test(month) || amount <= 0) return;
+    if (!state.budgetByMonth || typeof state.budgetByMonth !== "object") {
+      state.budgetByMonth = {};
+    }
+    state.budgetByMonth[month] = amount;
+  }
+
+  function ensureBudgetHistory() {
+    if (!state.budgetByMonth || typeof state.budgetByMonth !== "object") {
+      state.budgetByMonth = {};
+    }
+    const current = readBudget(state.budget, dashConfig().defaultBudget);
+    const months = new Set([monthKey(), monthKey(viewDate || toISODate())]);
+    for (const expense of state.expenses || []) {
+      if (expense?.date) months.add(String(expense.date).slice(0, 7));
+    }
+    let changed = false;
+    for (const ym of months) {
+      if (!state.budgetByMonth[ym]) {
+        state.budgetByMonth[ym] = current;
+        changed = true;
+      }
+    }
+    if (changed && !booting) persistLocal();
+  }
+
+  function budgetForMonth(ym) {
+    const stored = readBudget(state.budgetByMonth?.[ym], 0);
+    if (stored > 0) return stored;
+    return readBudget(state.budget, dashConfig().defaultBudget);
+  }
+
+  function shiftMonth(ym, delta) {
+    const [year, month] = String(ym).split("-").map(Number);
+    const date = new Date(year, month - 1 + delta, 1);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function trackedMonths() {
+    ensureBudgetHistory();
+    const keys = new Set(Object.keys(state.budgetByMonth || {}));
+    for (const expense of state.expenses || []) {
+      if (expense?.date) keys.add(String(expense.date).slice(0, 7));
+    }
+    keys.add(monthKey());
+    const sorted = [...keys].filter((ym) => /^\d{4}-\d{2}$/.test(ym)).sort();
+    if (!sorted.length) return [monthKey()];
+    const months = [];
+    let cursor = sorted[0];
+    const end = sorted[sorted.length - 1] > monthKey() ? sorted[sorted.length - 1] : monthKey();
+    while (cursor <= end) {
+      months.push(cursor);
+      cursor = shiftMonth(cursor, 1);
+    }
+    return months;
+  }
+
+  function spendForMonth(ym) {
+    return sum(expensesForMonth(ym));
+  }
+
+  function periodDiff(spent, budget) {
+    const difference = Number(spent || 0) - Number(budget || 0);
+    const pct = budget > 0 ? (difference / budget) * 100 : 0;
+    return { difference, pct };
+  }
+
+  function formatPct(pct) {
+    const n = Number(pct) || 0;
+    const rounded = Math.abs(n) >= 10 ? n.toFixed(0) : n.toFixed(1);
+    if (n > 0) return `+${rounded}%`;
+    if (n < 0) return `${rounded}%`;
+    return "0%";
   }
 
   function otherDash(id = activeDash) {
@@ -621,6 +717,10 @@
           readBudget(olderMeta.budget, dashConfig(dashId).defaultBudget)
         ),
         lastSummaryDate: newerMeta.lastSummaryDate || olderMeta.lastSummaryDate || "",
+        budgetByMonth: {
+          ...normalizeBudgetHistory(olderMeta.budgetByMonth),
+          ...normalizeBudgetHistory(newerMeta.budgetByMonth),
+        },
         expenses: mergeExpenses(left.expenses, right.expenses),
         updatedAt: Math.max(
           Number(left.updatedAt || 0),
@@ -740,8 +840,9 @@
   function getTotals(iso = toISODate()) {
     const todaySpend = sum(expensesForDate(iso));
     const monthSpend = sum(expensesForMonth(monthKey(iso)));
-    const remaining = state.budget - monthSpend;
-    const usedRatio = state.budget > 0 ? Math.min(1, Math.max(0, monthSpend / state.budget)) : 0;
+    const monthBudget = budgetForMonth(monthKey(iso));
+    const remaining = monthBudget - monthSpend;
+    const usedRatio = monthBudget > 0 ? Math.min(1, Math.max(0, monthSpend / monthBudget)) : 0;
     return { todaySpend, monthSpend, remaining, usedRatio };
   }
 
@@ -763,6 +864,7 @@
       expenses,
       lastSummaryDate: state.lastSummaryDate,
       updatedAt: Number(state.updatedAt || 0),
+      budgetByMonth: normalizeBudgetHistory(state.budgetByMonth),
     };
   }
 
@@ -777,6 +879,7 @@
       n: full.name || "",
       s: full.lastSummaryDate || "",
       t: Number(full.updatedAt || 0),
+      h: normalizeBudgetHistory(full.budgetByMonth),
       e: (full.expenses || []).map((x) => [
         x.id || "",
         Number(x.amount || 0),
@@ -804,6 +907,7 @@
       name: compact.n || "",
       lastSummaryDate: compact.s || "",
       updatedAt: Number(compact.t || 0),
+      budgetByMonth: normalizeBudgetHistory(compact.h),
       expenses: (compact.e || []).map((row) => ({
         id: row[0] || uid(),
         amount: Number(row[1] || 0),
@@ -1933,13 +2037,14 @@
     els.summarySpent.textContent = formatMoney(todaySpend);
     els.summaryRemaining.textContent = formatMoney(remaining);
 
-    if (state.budget <= 0) {
+    const monthBudget = budgetForMonth(monthKey(iso));
+    if (monthBudget <= 0) {
       els.summaryNote.textContent = "Set a monthly budget to track what’s left.";
     } else if (remaining < 0) {
       els.summaryNote.textContent = `You’re ${formatMoney(Math.abs(remaining))} over budget this month. Ease up when you can.`;
     } else if (todaySpend === 0) {
       els.summaryNote.textContent = `No spend logged yet today. About ${formatMoney(dailyPace)} per remaining day keeps you on track.`;
-    } else if (remaining / state.budget < 0.2) {
+    } else if (remaining / monthBudget < 0.2) {
       els.summaryNote.textContent = `Budget is getting tight — roughly ${formatMoney(dailyPace)} left per day for the rest of the month.`;
     } else {
       els.summaryNote.textContent = `You’ve used ${formatMoney(monthSpend)} this month. About ${formatMoney(dailyPace)} per day keeps you inside budget.`;
@@ -1972,7 +2077,7 @@
     els.meterRing.classList.toggle("is-warning", leftRatio < 0.35 && leftRatio >= 0.15);
     els.meterRing.classList.toggle("is-danger", leftRatio < 0.15 || remaining < 0);
     els.remainingAmount.textContent = formatMoney(remaining, false);
-    els.remainingMeta.textContent = `of ${formatMoney(state.budget)}`;
+    els.remainingMeta.textContent = `of ${formatMoney(budgetForMonth(monthKey(viewDate)))}`;
     els.spentToday.textContent = formatMoney(selectedSpend, false);
     els.spentMonth.textContent = formatMoney(monthSpend, false);
     if (els.dailyLeft) {
@@ -2480,9 +2585,96 @@
     openModal("category");
   }
 
+  function periodRows() {
+    const months = trackedMonths();
+    if (periodMode === "year") {
+      const byYear = new Map();
+      for (const ym of months) {
+        const year = ym.slice(0, 4);
+        const prev = byYear.get(year) || { key: year, label: year, budget: 0, spent: 0 };
+        prev.budget += budgetForMonth(ym);
+        prev.spent += spendForMonth(ym);
+        byYear.set(year, prev);
+      }
+      return [...byYear.values()];
+    }
+    return months.map((ym) => {
+      const [year, month] = ym.split("-").map(Number);
+      const label = new Date(year, month - 1, 1).toLocaleDateString("en-GB", {
+        month: "short",
+        year: "numeric",
+      });
+      return {
+        key: ym,
+        label,
+        budget: budgetForMonth(ym),
+        spent: spendForMonth(ym),
+      };
+    });
+  }
+
+  function syncPeriodToggle() {
+    const isYear = periodMode === "year";
+    els.periodMonthBtn?.classList.toggle("is-active", !isYear);
+    els.periodYearBtn?.classList.toggle("is-active", isYear);
+    els.periodMonthBtn?.setAttribute("aria-pressed", (!isYear).toString());
+    els.periodYearBtn?.setAttribute("aria-pressed", isYear.toString());
+  }
+
+  function renderPeriodChart() {
+    if (!els.periodChart) return;
+    syncPeriodToggle();
+    const rows = periodRows();
+    const max = Math.max(...rows.map((row) => Math.max(row.budget, row.spent)), 0);
+    if (els.periodSub) {
+      els.periodSub.textContent =
+        periodMode === "year"
+          ? "Year totals: budget, spend, and percent over or under."
+          : "Month totals: budget, spend, and percent over or under.";
+    }
+    if (!rows.length) {
+      els.periodChart.innerHTML = `<p class="chart-empty">Add expenses to see budget versus spend.</p>`;
+      return;
+    }
+    els.periodChart.innerHTML = rows
+      .map((row) => {
+        const { difference, pct } = periodDiff(row.spent, row.budget);
+        const tone = difference > 0 ? "is-over" : difference < 0 ? "is-under" : "is-even";
+        const budgetW = max > 0 ? Math.max(4, Math.round((row.budget / max) * 100)) : 0;
+        const spendW = max > 0 ? Math.max(4, Math.round((row.spent / max) * 100)) : 0;
+        const diffLabel =
+          difference > 0
+            ? `${formatMoney(difference)} over`
+            : difference < 0
+              ? `${formatMoney(Math.abs(difference))} under`
+              : "On budget";
+        return `
+          <article class="period-row ${tone}">
+            <div class="period-row-head">
+              <h3>${escapeHtml(row.label)}</h3>
+              <p class="period-pct">${escapeHtml(formatPct(pct))}</p>
+            </div>
+            <div class="period-bar-line">
+              <span>Budget</span>
+              <span class="period-track"><span class="period-fill budget" style="width:${budgetW}%"></span></span>
+              <span class="period-amt">${escapeHtml(formatMoney(row.budget, false))}</span>
+            </div>
+            <div class="period-bar-line">
+              <span>Spend</span>
+              <span class="period-track"><span class="period-fill spend" style="width:${spendW}%"></span></span>
+              <span class="period-amt">${escapeHtml(formatMoney(row.spent, false))}</span>
+            </div>
+            <p class="period-diff">${escapeHtml(diffLabel)} · spend is ${escapeHtml(formatPct(pct))} vs budget</p>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
   function renderCharts() {
     renderDayChart();
     renderCategoryChart();
+    renderPeriodChart();
   }
 
   function formatTime(ts) {
@@ -2568,6 +2760,7 @@
     renderMeter();
     renderViewDateMeta();
     renderToday();
+    ensureBudgetHistory();
     renderCharts();
     renderHistory();
     syncRestorePanel();
@@ -3040,6 +3233,14 @@
   });
   els.dashKwdBtn?.addEventListener("click", () => switchDashboard("kwd"));
   els.dashInrBtn?.addEventListener("click", () => switchDashboard("inr"));
+  els.periodMonthBtn?.addEventListener("click", () => {
+    periodMode = "month";
+    renderPeriodChart();
+  });
+  els.periodYearBtn?.addEventListener("click", () => {
+    periodMode = "year";
+    renderPeriodChart();
+  });
 
   els.settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -3050,6 +3251,7 @@
     }
     const wasFirstSetup = !state.lastSummaryDate;
     state.budget = budget;
+    rememberMonthBudget(monthKey(), budget);
     state.currency = dashConfig().currency;
     state.dashboard = activeDash;
     state.name = els.nameInput.value.trim();
@@ -3306,7 +3508,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=30", { updateViaCache: "none" })
+      .register("./sw.js?v=31", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(
