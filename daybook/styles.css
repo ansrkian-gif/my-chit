@@ -580,6 +580,10 @@ body.modal-open .toast {
   font-size: 0.8rem;
 }
 
+.sync-banner[hidden] {
+  display: none !important;
+}
+
 .sync-banner {
   position: sticky;
   top: calc(3.6rem + var(--safe-top));

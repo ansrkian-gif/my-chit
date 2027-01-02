@@ -1039,8 +1039,7 @@
     const shortcut = preferHomescreen ? await homescreenLink() : bookOnlyLink();
     history.replaceState(null, "", shortcut);
     if (els.syncLinkInput) els.syncLinkInput.value = share;
-    if (els.syncBanner) els.syncBanner.hidden = false;
-    syncIosBanner();
+    if (els.syncBanner) els.syncBanner.hidden = true;
     return share;
   }
 
@@ -1055,29 +1054,11 @@
   }
 
   function syncRestorePanel() {
-    const empty = expenseCount(state) === 0;
-    const iosHome = isIOS && isStandalone;
-    if (iosHome && empty) {
-      localStorage.removeItem("daybook.restoreDismissed");
-    }
-    const dismissed = localStorage.getItem("daybook.restoreDismissed") === "1";
-    // iPhone Home Screen used to hide Import as soon as any cloud/old
-    // expenses loaded. Keep Import available until the user hides it.
-    if (els.restorePanel) {
-      if (iosHome) {
-        els.restorePanel.hidden = dismissed && !empty;
-      } else {
-        els.restorePanel.hidden = !empty;
-      }
-    }
-    if (els.topImportBtn) {
-      // Always keep a one-tap Import on iPhone Home Screen.
-      els.topImportBtn.hidden = iosHome ? false : !empty;
-    }
-    if (els.refreshAppBtn) {
-      // Refresh loads new app features into the Home Screen icon.
-      els.refreshAppBtn.hidden = false;
-    }
+    // Import/export stays inside Budget. Do not put it back on the dashboard.
+    if (els.restorePanel) els.restorePanel.hidden = true;
+    if (els.syncBanner) els.syncBanner.hidden = true;
+    if (els.topImportBtn) els.topImportBtn.hidden = true;
+    if (els.refreshAppBtn) els.refreshAppBtn.hidden = false;
   }
 
   async function refreshHomeScreenApp() {
@@ -1414,8 +1395,7 @@
           title: "Daybook backup",
           text: "Daybook Kuwait + India backup file",
         });
-        showToast("Saved Kuwait + India backup — Import restores each tab separately");
-        if (isIOS) openModal("iosHome");
+        showToast("Saved Kuwait + India backup");
         return true;
       } catch (err) {
         if (err && err.name === "AbortError") return false;
@@ -1432,7 +1412,6 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast("Downloaded Kuwait + India backup file");
-    if (isIOS) openModal("iosHome");
     return true;
   }
 
@@ -1487,8 +1466,7 @@
     history.replaceState(null, "", link);
     await updateDynamicManifest({ forcePayload: true });
     if (els.syncLinkInput) els.syncLinkInput.value = link;
-    if (els.syncBanner) els.syncBanner.hidden = false;
-    syncIosBanner();
+    if (els.syncBanner) els.syncBanner.hidden = true;
     try {
       await navigator.clipboard.writeText(link);
     } catch {
@@ -3435,8 +3413,7 @@
 
     // Push latest local snapshot to cloud so other opens can fetch it.
     queueCloudMirror();
-    syncIosBanner();
-    if (els.syncBanner) els.syncBanner.hidden = false;
+    if (els.syncBanner) els.syncBanner.hidden = true;
 
     const initKey = `${storageKey()}.initialized`;
     const hasData =
@@ -3464,8 +3441,7 @@
       setTimeout(openSettings, 250);
       showToast("Set your budget, then export your Daybook file after saving");
     } else if (isIOS && isStandalone && expenseCount(state) === 0) {
-      showToast("Import the Daybook file you exported from Chrome");
-      setTimeout(() => openModal("iosHome"), 400);
+      showToast("Empty month — add expenses, or open Budget to import a Daybook file");
     } else {
       maybeShowDailyPopup();
       if (state.expenses.length) {
@@ -3508,7 +3484,7 @@
       }
     });
     navigator.serviceWorker
-      .register("./sw.js?v=31", { updateViaCache: "none" })
+      .register("./sw.js?v=32", { updateViaCache: "none" })
       .then((reg) => {
         reg.update().catch(() => {});
         rememberBookForHomescreen(

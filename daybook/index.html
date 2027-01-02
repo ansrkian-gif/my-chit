@@ -250,13 +250,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=31" />
+  <link rel="stylesheet" href="styles.css?v=32" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
 
   <!-- Always in the HTML (not JS-created) so a stale Home Screen still gets a path once updated. -->
-  <section class="restore-panel restore-panel-top" id="restorePanel">
+  <section class="restore-panel restore-panel-top" id="restorePanel" hidden>
     <div class="panel-head restore-head">
       <div>
         <h2 id="restoreTitle">Import your Chrome Daybook</h2>
@@ -293,7 +293,7 @@
         <button type="button" class="dash-btn is-active" id="dashKwdBtn" data-dash="kwd" aria-pressed="true">KWD</button>
         <button type="button" class="dash-btn" id="dashInrBtn" data-dash="inr" aria-pressed="false">INR</button>
       </div>
-      <button type="button" class="ghost-btn topbar-import" id="topImportBtn">Import</button>
+      <button type="button" class="ghost-btn topbar-import" id="topImportBtn" hidden>Import</button>
       <button type="button" class="ghost-btn topbar-refresh" id="refreshAppBtn" aria-label="Refresh Daybook">Refresh</button>
       <button type="button" class="ghost-btn" id="settingsBtn" aria-label="Budget settings">Budget</button>
     </div>
@@ -587,13 +587,9 @@
           <button type="button" class="ghost-btn" id="settingsImportBtn">Import Daybook file</button>
           <button type="button" class="ghost-btn" id="settingsClearTabBtn">Clear this tab only</button>
           <button type="button" class="ghost-btn" id="settingsRefreshBtn">Refresh app / load updates</button>
-          <p class="sync-help">Import replaces the matching tab from the file (Kuwait file → Kuwait, India file → India). Use Clear this tab if expenses look mixed, then Import again. Refresh only updates app code.</p>
-          <p class="sync-status" id="syncStatus">Cloud backup: checking…</p>
+          <p class="sync-help">Import replaces the matching tab from the file (Kuwait file → Kuwait, India file → India).</p>
+          <p class="sync-status" id="syncStatus" hidden>Cloud backup: checking…</p>
         </div>
-        <label class="field">
-          <span>GitHub token <em>(optional, for cloud backup)</em></span>
-          <input id="ghTokenInput" type="password" autocomplete="off" placeholder="ghp_… paste a fine-grained token with Contents: Write" />
-        </label>
         <button type="submit" class="primary-btn">Save settings</button>
       </form>
     </div>
@@ -633,6 +629,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=31" defer></script>
+  <script src="app.js?v=32" defer></script>
 </body>
 </html>
